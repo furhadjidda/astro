@@ -20,6 +20,7 @@ find_package(dynamixel_sdk REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(message_filters REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rcutils REQUIRED)
 find_package(sensor_msgs REQUIRED)
@@ -38,6 +39,7 @@ set(DEPENDENCIES
   "geometry_msgs"
   "message_filters"
   "nav_msgs"
+  "rcl_interfaces"
   "rclcpp"
   "rcutils"
   "sensor_msgs"
@@ -63,6 +65,11 @@ install(DIRECTORY param
 install(TARGETS ${EXECUTABLE_NAME}
   DESTINATION lib/${PROJECT_NAME}
 )
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(wheel_parameters test/test_wheel_parameters.py)
+endif()
 
 ################################################################################
 # Macro for ament package

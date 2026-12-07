@@ -1,4 +1,4 @@
-astro_dynamixel_odometry:
+/**:
   ros__parameters:
 
     opencr:

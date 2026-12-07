@@ -51,9 +51,11 @@ class RobotModelTest(unittest.TestCase):
             ),
             "launch_ros": module("launch_ros"),
             "launch_ros.actions": module("launch_ros.actions", Node=Action),
+            "launch_ros.substitutions": module("launch_ros.substitutions", FindPackageShare=Action),
             "launch.substitutions": module(
                 "launch.substitutions",
                 LaunchConfiguration=Action,
+                PathJoinSubstitution=Action,
                 PythonExpression=Action,
             ),
             "launch.launch_description_sources": module(
@@ -118,6 +120,26 @@ class RobotModelTest(unittest.TestCase):
                     if "launch_arguments" in action.kwargs
                 )
                 self.assertIs(dict(include.kwargs["launch_arguments"])["params_file"], config)
+
+    def test_bringup_selects_model_lidar_defaults(self):
+        path = DESCRIPTION_LAUNCHES[0]
+        for model, baud, scan in ((None, "460800", "Standard"),
+                                  ("waffle", "460800", "Standard"),
+                                  ("burger", "115200", "")):
+            with self.subTest(model=model), patch.dict(os.environ, {}, clear=True):
+                if model is not None:
+                    os.environ["ASTRO_ROBOT_MODEL"] = model
+                with patch("os.path.exists", return_value=True):
+                    description = self.load_launch(path).generate_launch_description()
+                lidar = next(action for action in description.actions
+                             if action.kwargs.get("name") == "sllidar_node")
+                for name, expected in (("serial_baudrate", baud), ("scan_mode", scan)):
+                    argument = next(action for action in description.actions
+                                    if action.args and action.args[0] == name)
+                    config = argument.kwargs["default_value"]
+                    self.assertEqual(config.args[0], name)
+                    self.assertEqual(config.kwargs["default"], expected)
+                    self.assertIs(lidar.kwargs["parameters"][0][name], config)
 
     def test_invalid_model_is_rejected(self):
         paths = (*DESCRIPTION_LAUNCHES, NAVIGATION / "launch/navigation2.launch.py")
