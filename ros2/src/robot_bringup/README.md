@@ -13,9 +13,16 @@ ros2 launch robot_bringup robot_base.launch.py \
     microros_dev:=/dev/pimoroni_pico_2W
 ```
 
-Set `ASTRO_ROBOT_MODEL=burger` before launching to use the burger URDF;
-`waffle` is the default. This does not select odometry settings; the separate
-navigation launch reads the same environment variable on its own machine.
+Set `ASTRO_ROBOT_MODEL=burger` before launching to use the burger URDF,
+matching Dynamixel wheel parameters, and RPLidar A1 defaults; `waffle` is
+the default. The separate navigation launch reads the same environment variable
+on its own machine.
+
+Burger defaults to 115200 baud and the lidar's typical scan mode. Waffle
+retains 460800 baud and `Standard` mode. Both use `/dev/rplidar` by default.
+Override `serial_port`, `serial_baudrate`, or `scan_mode` when the installed
+lidar differs. For example, use `scan_mode:="''"` to select the typical mode
+from the command line.
 
 ## Launch Arguments
 

@@ -24,4 +24,23 @@ Controls two Dynamixel servos (left ID=1, right ID=2) via the Dynamixel SDK over
 
 ### Parameters
 
-Configured via `param/dynamixel.yaml`.
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `wheels.separation` | `0.287` | Distance between wheels in meters |
+| `wheels.radius` | `0.033` | Wheel radius in meters |
+
+Both values are set at startup and must be finite and positive. The supplied model files use a
+separation of 0.160 m for Burger and 0.287 m for Waffle and Waffle Pi;
+all three use a 0.033 m radius. The values affect both wheel commands and
+encoder odometry. Override them for a custom or calibrated design.
+
+For example, run the node directly with the installed Burger configuration:
+
+```bash
+ros2 run astro_dynamixel_odometry astro_ros_odometry --ros-args \
+  --params-file "$(ros2 pkg prefix astro_dynamixel_odometry)/share/astro_dynamixel_odometry/param/burger.yaml"
+```
+
+The other entries in the model files are not used by this node. Motor IDs,
+encoder resolution, velocity units, and communication settings are currently
+fixed for the XL430/U2D2 setup and must match the hardware.

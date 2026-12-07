@@ -1,7 +1,12 @@
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch_ros.actions import Node
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import (
+    LaunchConfiguration,
+    PathJoinSubstitution,
+    PythonExpression,
+)
+from launch_ros.substitutions import FindPackageShare
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.conditions import IfCondition
 import os
@@ -9,18 +14,23 @@ from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description():
-    channel_type = LaunchConfiguration("channel_type", default="serial")
-    serial_port = LaunchConfiguration("serial_port", default="/dev/rplidar")
-    serial_baudrate = LaunchConfiguration("serial_baudrate", default="460800")
-    frame_id = LaunchConfiguration("frame_id", default="laser")
-    inverted = LaunchConfiguration("inverted", default="false")
-    angle_compensate = LaunchConfiguration("angle_compensate", default="true")
-    scan_mode = LaunchConfiguration("scan_mode", default="Standard")
-    use_sim_time = LaunchConfiguration("use_sim_time", default="false")
-
     robot_model = os.environ.get("ASTRO_ROBOT_MODEL", "waffle")
     if robot_model not in ("burger", "waffle"):
         raise ValueError(f"Unsupported robot model: {robot_model}")
+
+    channel_type = LaunchConfiguration("channel_type", default="serial")
+    serial_port = LaunchConfiguration("serial_port", default="/dev/rplidar")
+    serial_baudrate = LaunchConfiguration(
+        "serial_baudrate", default="115200" if robot_model == "burger" else "460800"
+    )
+    frame_id = LaunchConfiguration("frame_id", default="laser")
+    inverted = LaunchConfiguration("inverted", default="false")
+    angle_compensate = LaunchConfiguration("angle_compensate", default="true")
+    scan_mode = LaunchConfiguration(
+        "scan_mode", default="" if robot_model == "burger" else "Standard"
+    )
+    use_sim_time = LaunchConfiguration("use_sim_time", default="false")
+
     urdf_file_name = f"urdf/{robot_model}.urdf"
     urdf = os.path.join(
         get_package_share_directory("astro_robot_description"), urdf_file_name
@@ -151,6 +161,15 @@ def generate_launch_description():
         package="astro_dynamixel_odometry",
         executable="astro_ros_odometry",
         name="astro_ros_odometry",
+        parameters=[
+            PathJoinSubstitution(
+                [
+                    FindPackageShare("astro_dynamixel_odometry"),
+                    "param",
+                    f"{robot_model}.yaml",
+                ]
+            )
+        ],
         condition=is_enabled("enable_dynamixel"),
     )
     lidar_node = Node(

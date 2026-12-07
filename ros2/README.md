@@ -72,9 +72,12 @@ normally named `astro-ros-1`. It runs
 `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` by default. DepthAI is not started by
 this launch; see the [DepthAI smoke test](docs/PI_SETUP.md#pi-smoke-tests).
 
-The URDF defaults to `waffle`. To deploy a burger instead, run
+The robot model defaults to `waffle`. To deploy a burger instead, run
 `make deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger`. This selects the URDF
-at runtime; it does not change odometry settings. For direct ROS launches,
+and matching Dynamixel wheel settings at runtime. It also selects 115200 baud
+and the typical scan mode for the Burger's RPLidar A1; Waffle retains 460800
+baud and `Standard` scan mode. Lidar launch arguments can override these defaults.
+For direct ROS launches,
 including Nav2 on another machine, set `ASTRO_ROBOT_MODEL=burger` in that
 machine's environment. See [navigation configuration](src/astro_navigation/README.md)
 before running a burger autonomously.

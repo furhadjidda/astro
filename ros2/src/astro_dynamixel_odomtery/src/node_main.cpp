@@ -24,15 +24,15 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <nav_msgs/msg/odometry.hpp>
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <stdexcept>
 
 // Constants for Dynamixel and robot parameters
 constexpr int DXL_ID_LEFT = 1;                        // Left motor ID
 constexpr int DXL_ID_RIGHT = 2;                       // Right motor ID
 constexpr int BAUDRATE = 57600;                       // Communication baud rate
 constexpr char DEVICENAME[] = "/dev/dynamixel_u2d2";  // Device name for the U2D2 port
-constexpr float WHEEL_RADIUS = 0.033;                 // Radius of the wheels in meters
-constexpr float WHEEL_BASE = 0.287;                   // Distance between the wheels in meters
 constexpr int TICKS_PER_REV = 4096;                   // Encoder ticks per revolution
 constexpr float UPDATE_RATE = 10.0;                   // Update rate in Hz
 
@@ -60,8 +60,8 @@ constexpr float UPDATE_RATE = 10.0;                   // Update rate in Hz
  * @param BAUDRATE The baud rate for Dynamixel communication.
  * @param DXL_ID_LEFT The ID of the left Dynamixel motor.
  * @param DXL_ID_RIGHT The ID of the right Dynamixel motor.
- * @param WHEEL_BASE The distance between the two wheels.
- * @param WHEEL_RADIUS The radius of the wheels.
+ * @param wheels.separation The distance between the two wheels.
+ * @param wheels.radius The radius of the wheels.
  * @param TICKS_PER_REV The number of encoder ticks per revolution of the wheel.
  * @param UPDATE_RATE The rate at which odometry is updated (in Hz).
  */
@@ -88,6 +88,18 @@ class OdometryNode : public rclcpp::Node {
      * - Sets up a timer to call the updateOdometry function at a specified update rate.
      */
     OdometryNode() : Node("odometry_node"), x_(0.0), y_(0.0), theta_(0.0), prev_left_ticks_(0), prev_right_ticks_(0) {
+        rcl_interfaces::msg::ParameterDescriptor wheel_parameter;
+        wheel_parameter.read_only = true;
+        wheel_separation_ = this->declare_parameter<double>("wheels.separation", 0.287, wheel_parameter);
+        wheel_radius_ = this->declare_parameter<double>("wheels.radius", 0.033, wheel_parameter);
+        if (!std::isfinite(wheel_separation_) || wheel_separation_ <= 0.0 ||
+            !std::isfinite(wheel_radius_) || wheel_radius_ <= 0.0) {
+            RCLCPP_ERROR(this->get_logger(), "Wheel separation and radius must be finite and positive");
+            throw std::invalid_argument("Wheel separation and radius must be finite and positive");
+        }
+        RCLCPP_INFO(this->get_logger(), "Wheel separation: %.3f m, radius: %.3f m",
+                    wheel_separation_, wheel_radius_);
+
         odom_publisher_ = this->create_publisher<nav_msgs::msg::Odometry>("odom", 10);
         cmd_vel_subscriber_ = this->create_subscription<geometry_msgs::msg::Twist>(
             "cmd_vel", 10, std::bind(&OdometryNode::cmdVelCallback, this, std::placeholders::_1));
@@ -108,6 +120,8 @@ class OdometryNode : public rclcpp::Node {
         }
 
         // Configure motors to velocity mode
+        disableTorque(DXL_ID_LEFT);
+        disableTorque(DXL_ID_RIGHT);
         configureMotorToVelocityMode(DXL_ID_LEFT);
         configureMotorToVelocityMode(DXL_ID_RIGHT);
 
@@ -145,6 +159,7 @@ class OdometryNode : public rclcpp::Node {
      */
     void enableTorque(int motor_id) {
         int dxl_comm_result = packet_handler_->write1ByteTxRx(port_handler_, motor_id, 64, 1);
+        RCLCPP_INFO(this->get_logger(), "Enabling torque for motor %d", motor_id);
         if (dxl_comm_result != COMM_SUCCESS) {
             RCLCPP_ERROR(this->get_logger(), "Failed to enable torque for motor %d", motor_id);
         }
@@ -157,7 +172,13 @@ class OdometryNode : public rclcpp::Node {
      *
      * @param motor_id The ID of the motor for which to disable the torque.
      */
-    void disableTorque(int motor_id) { packet_handler_->write1ByteTxRx(port_handler_, motor_id, 64, 0); }
+    void disableTorque(int motor_id) {
+        int dxl_comm_result = packet_handler_->write1ByteTxRx(port_handler_, motor_id, 64, 0);
+        RCLCPP_INFO(this->get_logger(), "Disabling torque for motor %d", motor_id);
+        if (dxl_comm_result != COMM_SUCCESS) {
+            RCLCPP_ERROR(this->get_logger(), "Failed to disable torque for motor %d", motor_id);
+        }
+    }
 
     /**
      * @brief Reads the current position (ticks) of the specified motor.
@@ -236,8 +257,8 @@ class OdometryNode : public rclcpp::Node {
         float linear_velocity = msg->linear.x;    // Forward/backward velocity
         float angular_velocity = msg->angular.z;  // Rotational velocity
 
-        float left_wheel_velocity = linear_velocity - (WHEEL_BASE / 2.0) * angular_velocity;
-        float right_wheel_velocity = linear_velocity + (WHEEL_BASE / 2.0) * angular_velocity;
+        float left_wheel_velocity = linear_velocity - (wheel_separation_ / 2.0) * angular_velocity;
+        float right_wheel_velocity = linear_velocity + (wheel_separation_ / 2.0) * angular_velocity;
         right_wheel_velocity *= -1;  // Reverse direction
 
         // Set goal velocities for the motors
@@ -257,7 +278,7 @@ class OdometryNode : public rclcpp::Node {
      */
     void setGoalVelocity(int motor_id, float velocity) {
         // Convert velocity (m/s) to Dynamixel raw value (0.229 rpm per unit, XL430 spec)
-        float rpm = velocity / (2 * M_PI * WHEEL_RADIUS) * 60;
+        float rpm = velocity / (2 * M_PI * wheel_radius_) * 60;
         int raw_velocity = static_cast<int>(std::lround(rpm / 0.229f));
 
         // Clamp to XL430 valid range [-1023, 1023]
@@ -333,11 +354,11 @@ class OdometryNode : public rclcpp::Node {
         prev_left_ticks_ = left_ticks;
         prev_right_ticks_ = right_ticks;
 
-        float left_distance = (2 * M_PI * WHEEL_RADIUS * left_ticks_diff) / TICKS_PER_REV;
-        float right_distance = (2 * M_PI * WHEEL_RADIUS * right_ticks_diff) / TICKS_PER_REV;
+        float left_distance = (2 * M_PI * wheel_radius_ * left_ticks_diff) / TICKS_PER_REV;
+        float right_distance = (2 * M_PI * wheel_radius_ * right_ticks_diff) / TICKS_PER_REV;
 
         float distance = (left_distance + right_distance) / 2.0;
-        float delta_theta = (right_distance - left_distance) / WHEEL_BASE;
+        float delta_theta = (right_distance - left_distance) / wheel_separation_;
 
         theta_ += delta_theta;
         x_ += distance * std::cos(theta_);
@@ -396,6 +417,7 @@ class OdometryNode : public rclcpp::Node {
     dynamixel::PortHandler* port_handler_;
     dynamixel::PacketHandler* packet_handler_;
 
+    double wheel_separation_, wheel_radius_;
     float x_, y_, theta_;
     int prev_left_ticks_, prev_right_ticks_;
 };
@@ -403,12 +425,14 @@ class OdometryNode : public rclcpp::Node {
 // Main function to initialize and run the ROS 2 node
 int main(int argc, char** argv) {
     rclcpp::init(argc, argv);
+    int result = 0;
     try {
         auto node = std::make_shared<OdometryNode>();
         rclcpp::spin(node);
     } catch (const std::exception& e) {
         RCLCPP_ERROR(rclcpp::get_logger("main"), "Exception: %s", e.what());
+        result = 1;
     }
     rclcpp::shutdown();
-    return 0;
+    return result;
 }
