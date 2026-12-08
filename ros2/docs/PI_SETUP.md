@@ -32,6 +32,57 @@ Dynamixel driver configures velocity mode and enables motor torque on startup.
 
 ## Persistent device names
 
+The image includes the repository's rules under `/usr/share/astro/udev`, but
+building or running it does **not** install them on the Pi. The host udev
+service creates device nodes and symlinks; Compose exposes them through
+`/dev`. Before installing, inspect the rules and adjust device-specific serial
+numbers. The lidar rule matches all adapters with its vendor/product IDs and
+grants mode `0777`; the Movidius rules grant mode `0666`. Installing these
+rules changes host-wide permissions and can overwrite same-named host rules.
+
+After building and transferring the image to the Pi, stop the robot service
+if it is running, and, on the **Pi host**, install the bundled rules
+explicitly. Reloading and triggering udev affects host devices, so do this
+only while the robot is safe and stopped:
+
+For a first deployment, build and transfer without starting the service from
+the **desktop host** in `ros2/`:
+
+```bash
+make build
+make ship PI=pi.local PI_USER=ubuntu
+```
+
+Then, on the **Pi host**:
+
+```bash
+IMAGE=astro:humble-arm64  # use the image tag transferred to this Pi
+rules_dir="$(mktemp -d)"
+container="$(docker create --platform linux/arm64 "$IMAGE")"
+docker cp "$container:/usr/share/astro/udev/." "$rules_dir/"
+docker rm "$container"
+for rule in "$rules_dir"/*.rules; do
+  echo "=== $rule ==="
+  cat "$rule"
+  if [ -e "/etc/udev/rules.d/${rule##*/}" ]; then
+    echo "Existing host rule:"
+    cat "/etc/udev/rules.d/${rule##*/}"
+  fi
+done
+sudo install -m 0644 "$rules_dir"/*.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+sudo udevadm settle
+```
+
+Inspect the files' contents, not just their names, before installation. If
+changing serial numbers, edit the extracted files before installing them.
+Repeat this step when the image's rules change; deployment does not update
+host rules automatically. Remove the temporary directory after use.
+Alternatively, if the repository is available on the Pi, install directly
+from [`config/udev/`](../../config/udev/) as described in
+[Hardware Setup](../../docs/hardware-setup.md).
+
 On the Pi, use `ls -l /dev/serial/by-id/` and inspect each connected adapter:
 
 ```bash
@@ -65,9 +116,9 @@ curl -fsSL https://raw.githubusercontent.com/IntelRealSense/librealsense/v2.56.4
   | sudo tee /etc/udev/rules.d/99-realsense-libusb.rules >/dev/null
 ```
 
-For the DepthAI Movidius USB device, this repository's
+For the DepthAI Movidius USB device, the bundled
 [`config/udev/80-luxonis-movidius.rules`](../../config/udev/80-luxonis-movidius.rules)
-contains the existing `03e7` rule. Copy it to `/etc/udev/rules.d/` on the Pi.
+contains the existing `03e7` rule.
 TODO(confirm): verify the connected OAK's booted and unbooted USB IDs with
 `lsusb`; add the applicable vendor-recommended rules if those IDs differ.
 The vendor rules may grant broad host access to USB devices.
@@ -113,6 +164,7 @@ local build is:
 
 ```bash
 docker buildx build --platform linux/arm64 --load -f DockerFile \
+  --build-context udev-rules=../config/udev \
   --build-arg BUILD_JOBS=2 --build-arg PARALLEL_WORKERS=2 \
   -t astro:humble-arm64 .
 ```
@@ -126,6 +178,7 @@ current branch heads deliberately, rebuild the fetch stage on the desktop:
 
 ```bash
 docker buildx build --platform linux/arm64 --load -f DockerFile \
+  --build-context udev-rules=../config/udev \
   --no-cache-filter fetch -t astro:humble-arm64 .
 ```
 

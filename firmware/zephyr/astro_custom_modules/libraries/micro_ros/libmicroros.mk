@@ -74,7 +74,8 @@ configure_toolchain: $(COMPONENT_PATH)/zephyr_toolchain.cmake.in
 		> $(BUILD_DIR)/zephyr_toolchain.cmake
 
 $(BUILD_DIR)/micro_ros_dev/install:
-	set -e; cd $(BUILD_DIR); rm -rf micro_ros_dev; \
+	set -e; . $(COMPONENT_PATH)/utils.sh; isolate_microros_build_environment; \
+	cd $(BUILD_DIR); rm -rf micro_ros_dev; \
 	mkdir micro_ros_dev; cd micro_ros_dev; \
 	git clone -b humble https://github.com/ament/ament_cmake src/ament_cmake; \
 	git clone -b humble https://github.com/ament/ament_lint src/ament_lint; \
@@ -133,13 +134,14 @@ $(BUILD_DIR)/micro_ros_src/.sources-ready:
 	touch .sources-ready;
 
 $(BUILD_DIR)/micro_ros_src/install: configure_colcon_meta configure_toolchain $(BUILD_DIR)/micro_ros_dev/install $(BUILD_DIR)/micro_ros_src/.sources-ready
+	set -e; . $(COMPONENT_PATH)/utils.sh; isolate_microros_build_environment; \
 	cd $(UROS_DIR); \
-	@echo ">>> Sourcing micro-ROS ament environment"; \
+	echo ">>> Sourcing micro-ROS ament environment"; \
 	. ../micro_ros_dev/install/local_setup.sh; \
 	\
 	echo ">>> Building micro-ROS components with colcon"; \
 	sleep 1; \
-	colcon build \
+	RMW_IMPLEMENTATION=rmw_microxrcedds colcon build \
 		--merge-install \
 		--packages-ignore-regex=.*_cpp \
 		--metas $(BUILD_DIR)/configured_colcon.meta \

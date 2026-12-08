@@ -14,15 +14,22 @@ ros2 launch robot_bringup robot_base.launch.py \
 ```
 
 Set `ASTRO_ROBOT_MODEL=burger` before launching to use the burger URDF,
-matching Dynamixel wheel parameters, and RPLidar A1 defaults; `waffle` is
+and matching Dynamixel wheel parameters; `waffle` is
 the default. The separate navigation launch reads the same environment variable
 on its own machine.
 
-Burger defaults to 115200 baud and the lidar's typical scan mode. Waffle
-retains 460800 baud and `Standard` mode. Both use `/dev/rplidar` by default.
-Override `serial_port`, `serial_baudrate`, or `scan_mode` when the installed
-lidar differs. For example, use `scan_mode:="''"` to select the typical mode
-from the command line.
+LiDAR selection is independent of the robot model. The default `lidar_model:=c1`
+uses 460800 baud and `Standard` mode. Select `lidar_model:=a1` for an A1/A1M8
+to use 115200 baud and the lidar's typical scan mode:
+
+```bash
+ros2 launch robot_bringup robot_base.launch.py lidar_model:=a1
+```
+
+Both use `/dev/rplidar` by default. Explicit `serial_port`, `serial_baudrate`,
+and `scan_mode` arguments still override the defaults. For example, use
+`scan_mode:="''"` to select the typical mode from the command line.
+Burger deployments using an A1 must now explicitly pass `lidar_model:=a1`.
 
 ## Launch Arguments
 
@@ -30,6 +37,7 @@ from the command line.
 |----------|---------|-------------|
 | `enable_microros` | `true` | Start micro-ROS agent |
 | `enable_lidar` | `true` | Start RPLidar driver |
+| `lidar_model` | `c1` | RPLidar model: `a1` (A1/A1M8) or `c1`; sets baudrate and scan-mode defaults |
 | `enable_realsense` | `true` | Start RealSense D455 camera |
 | `enable_dynamixel` | `true` | Start Dynamixel servo driver with odometry |
 | `microros_transport` | `serial` | micro-ROS transport: `serial` or `udp` |

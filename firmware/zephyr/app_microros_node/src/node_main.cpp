@@ -26,6 +26,9 @@
 #include <sensor_msgs/msg/imu.h>
 #include <sensor_msgs/msg/nav_sat_fix.h>
 #include <sensor_msgs/msg/temperature.h>
+#ifdef ASTRO_FIRMWARE_BUILD_ID
+#include <std_msgs/msg/string.h>
+#endif
 #include <string.h>
 #include <zephyr/device.h>
 #include <zephyr/display/cfb.h>
@@ -99,6 +102,18 @@ static rclc_executor_t executor;
 
 static rcl_timer_t time_sync_timer;
 static rcl_timer_t oled_view_timer;
+#ifdef ASTRO_FIRMWARE_BUILD_ID
+static rcl_publisher_t firmware_id_publisher;
+static rcl_timer_t firmware_id_timer;
+static std_msgs__msg__String firmware_id_message;
+
+static void publish_firmware_id(rcl_timer_t* timer, int64_t last_call_time) {
+    ARG_UNUSED(last_call_time);
+    if (timer != NULL) {
+        RCSOFTCHECK(rcl_publish(&firmware_id_publisher, &firmware_id_message, NULL));
+    }
+}
+#endif
 #if DT_NODE_HAS_STATUS(DT_ALIAS(gnss), okay) || DT_NODE_HAS_STATUS(DT_ALIAS(ubloxgnss), okay)
 static rcl_timer_t gnss_timer;
 #endif
@@ -217,8 +232,9 @@ static int init_hardware(void) {
     sensor_msgs__msg__Imu__init(&iim42652_state.msg);
     rosidl_runtime_c__String__assign(&iim42652_state.msg.header.frame_id, "iim42652_imu_frame");
 #endif
-    iim42652_state.dev = iim42652_dev;
 
+    iim42652_state.dev = iim42652_dev;
+#if 0
     if (!device_is_ready(lps22hb_dev)) {
         LOG_ERR("LPS22HB device not ready");
         return -ENODEV;
@@ -230,7 +246,7 @@ static int init_hardware(void) {
     sensor_msgs__msg__FluidPressure__init(&lps22hb_state.pressure_msg);
     rosidl_runtime_c__String__assign(&lps22hb_state.pressure_msg.header.frame_id, "lps22hb_frame");
     lps22hb_state.pressure_msg.variance = 0.0;
-
+#endif
 #if DT_NODE_HAS_STATUS(DT_ALIAS(gnss), okay)
     sensor_msgs__msg__NavSatFix__init(&mtk3333_state.msg);
     rosidl_runtime_c__String__assign(&mtk3333_state.msg.header.frame_id, "mtk3333_gnss_frame");
@@ -351,6 +367,17 @@ static int init_microros_node(void) {
     node = rcl_get_zero_initialized_node();
     RCCHECK(rclc_node_init_default(&node, "sensor_publisher", "", &support));
 
+#ifdef ASTRO_FIRMWARE_BUILD_ID
+    if (!std_msgs__msg__String__init(&firmware_id_message) ||
+        !rosidl_runtime_c__String__assign(&firmware_id_message.data, ASTRO_FIRMWARE_BUILD_ID)) {
+        LOG_ERR("Failed to initialize firmware build ID");
+        return -ENOMEM;
+    }
+    RCCHECK(rclc_publisher_init_default(&firmware_id_publisher, &node,
+                                        ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String),
+                                        "/astro/firmware_build_id"));
+    RCCHECK(rclc_timer_init_default(&firmware_id_timer, &support, RCL_MS_TO_NS(1000), publish_firmware_id));
+#endif
     /* Publishers — GNSS reliable for rqt compat; IMU best-effort to avoid backpressure */
 #if DT_NODE_HAS_STATUS(DT_ALIAS(gnss), okay)
     RCCHECK(rclc_publisher_init_default(&mtk3333_state.publisher, &node,
@@ -415,7 +442,12 @@ static int init_microros_node(void) {
 #endif
 
     /* Executor */
+#ifdef ASTRO_FIRMWARE_BUILD_ID
+    RCCHECK(rclc_executor_init(&executor, &support.context, 7, &allocator));
+    RCCHECK(rclc_executor_add_timer(&executor, &firmware_id_timer));
+#else
     RCCHECK(rclc_executor_init(&executor, &support.context, 6, &allocator));
+#endif
 #if DT_NODE_HAS_STATUS(DT_NODELABEL(bno055), okay)
     RCCHECK(rclc_executor_add_timer(&executor, &bno055_state.timer));
 #endif

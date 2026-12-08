@@ -43,6 +43,11 @@ jobs:
             ros2 launch robot_bringup robot_base.launch.py --show-args
             rs-enumerate-devices --help
           '
+          container="$(docker create --platform linux/arm64 astro:humble-arm64)"
+          trap 'docker rm "$container" >/dev/null' EXIT
+          mkdir -p /tmp/astro-image-udev
+          docker cp "$container:/usr/share/astro/udev/." /tmp/astro-image-udev/
+          diff -qr config/udev /tmp/astro-image-udev
 
       - name: Choose image tag
         if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]')
