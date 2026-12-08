@@ -142,5 +142,7 @@ RUN if [ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]; then rosdep init
     && apt-get purge -y python3-rosdep \
     && rm -rf /var/lib/apt/lists/* /root/.ros/rosdep
 COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
+COPY firmware-flasher/check_health.py /usr/local/lib/astro/check_firmware_health.py
+COPY --from=udev-rules / /usr/share/astro/udev/
 ENTRYPOINT ["/docker-entrypoint.sh"]
 CMD ["bash"]

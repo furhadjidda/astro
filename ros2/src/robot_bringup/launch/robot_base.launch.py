@@ -18,16 +18,23 @@ def generate_launch_description():
     if robot_model not in ("burger", "waffle"):
         raise ValueError(f"Unsupported robot model: {robot_model}")
 
+    lidar_model = LaunchConfiguration("lidar_model", default="c1")
     channel_type = LaunchConfiguration("channel_type", default="serial")
     serial_port = LaunchConfiguration("serial_port", default="/dev/rplidar")
     serial_baudrate = LaunchConfiguration(
-        "serial_baudrate", default="115200" if robot_model == "burger" else "460800"
+        "serial_baudrate",
+        default=PythonExpression(
+            ["{'a1': '115200', 'c1': '460800'}['", lidar_model, "']"]
+        ),
     )
     frame_id = LaunchConfiguration("frame_id", default="laser")
     inverted = LaunchConfiguration("inverted", default="false")
     angle_compensate = LaunchConfiguration("angle_compensate", default="true")
     scan_mode = LaunchConfiguration(
-        "scan_mode", default="" if robot_model == "burger" else "Standard"
+        "scan_mode",
+        default=PythonExpression(
+            ["{'a1': '', 'c1': 'Standard'}['", lidar_model, "']"]
+        ),
     )
     use_sim_time = LaunchConfiguration("use_sim_time", default="false")
 
@@ -72,6 +79,14 @@ def generate_launch_description():
         )
 
     # Define launch arguments for lidar node
+    ld.add_action(
+        DeclareLaunchArgument(
+            "lidar_model",
+            default_value="c1",
+            choices=["a1", "c1"],
+            description="RPLidar model: a1 (A1/A1M8) or c1",
+        )
+    )
     lidar_args = [
         ("channel_type", channel_type, "Specifying channel type of lidar"),
         ("serial_port", serial_port, "Specifying usb port to connected lidar"),

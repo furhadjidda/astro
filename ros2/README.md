@@ -34,6 +34,8 @@ container access are effectively root access.
    following [Pi setup](docs/PI_SETUP.md). Confirm the actual USB identifiers,
    micro-ROS device path, and required Pi interfaces. The rules must provide
    `/dev/dynamixel_u2d2` (also aliased as `/dev/dynamixel`) and `/dev/rplidar`.
+   The image bundles the repository rules, but they must be explicitly installed
+   on the Pi host after transferring the image; building it does not apply them.
 3. **Desktop host:** verify that SSH and Docker work without interactive sudo.
    The quoted commands execute on the Pi:
 
@@ -72,11 +74,94 @@ normally named `astro-ros-1`. It runs
 `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` by default. DepthAI is not started by
 this launch; see the [DepthAI smoke test](docs/PI_SETUP.md#pi-smoke-tests).
 
+### Deploy the RAK Zephyr firmware with ROS
+
+This optional path builds `app_microros_node` for the RAK3112 ESP32-S3 on the
+desktop, packages its MCUboot and application images into a separate ARM64
+flasher image, and flashes the board over USB from the Pi. Ordinary
+`make deploy` remains ROS-only.
+
+Before using it:
+
+- Secure or lift the wheels. The ROS service starts **before** the firmware
+  health check finishes, and the Dynamixel driver may enable torque.
+- Initialize the Zephyr workspace on the desktop. Firmware deployment
+  automatically activates `~/.venvs/zephyr-4.4` and sets
+  `ZEPHYR_SDK_INSTALL_DIR` to `~/zephyr-sdk-1.0.1`; `just`, Docker Buildx,
+  and Python with PyYAML in that virtualenv must be available.
+  See [Zephyr setup](../firmware/zephyr/README.md) and
+  [build and flash](../docs/build-flash-use.md#zephyr-firmware). The build is
+  pristine and can take a long time.
+- Connect the RAK board to the Pi using a USB port that supports flashing.
+  Install and verify the appropriate [RAK udev rule](../config/udev/99-rak-esp32s3.rules);
+  its serial number is device-specific. Confirm that the chosen path identifies
+  the intended board, including when it enters bootloader mode. Some hardware
+  may require manual BOOT/reset or a different device path.
+- Configure the firmware's local Wi-Fi credentials and micro-ROS agent address
+  to reach the Pi. The firmware uses ROS domain 10 and UDP; the agent port must
+  match the firmware configuration. Avoid another agent using that UDP port.
+- Keep known-good firmware and a matching ROS image for manual recovery.
+  The generated firmware may contain Wi-Fi credentials: protect the Docker
+  images, the Pi's Docker storage and backups, and do not publish them.
+
+From `ros2/` on the desktop:
+
+```bash
+make deploy PI=pi.local PI_USER=pi FLASH_FIRMWARE=1
+# Optional overrides, if needed:
+make deploy PI=pi.local PI_USER=pi FLASH_FIRMWARE=1 \
+  FIRMWARE_DEVICE=/dev/rak_wireless_esp32s3 MICROROS_UDP_PORT=8888
+# Override the local Zephyr installation paths, if needed:
+make deploy PI=pi.local PI_USER=pi FLASH_FIRMWARE=1 \
+  ZEPHYR_VENV="$HOME/my-zephyr-venv" ZEPHYR_SDK_INSTALL_DIR="$HOME/my-zephyr-sdk"
+```
+
+The script builds both images, transfers them over SSH, validates the firmware
+bundle and device, stops the existing ROS service, and runs a one-shot flasher
+with only the selected device mapped into it. The stable `FIRMWARE_DEVICE`
+symlink is resolved on the Pi, and the resulting device (for example,
+`/dev/ttyACM0`) keeps the same path inside the container. This lets pyserial
+discover its USB VID/PID through sysfs so esptool can select the appropriate
+reset sequence. Renaming it to an arbitrary container path prevents that
+discovery. The flasher runs `west flash
+--no-rebuild` using the packaged Zephyr runner and sysbuild metadata to select
+the flash order, binary files and offsets. West's ESP32 runner itself invokes
+esptool. The Pi does not need `west` or the Zephyr SDK installed on the host.
+Updates use unique image tags, so the ROS image
+and firmware build ID remain paired. Images accumulate on the Pi and may
+contain secrets; manage retention deliberately.
+
+After flashing, the script starts ROS with the UDP micro-ROS agent and waits up
+to 90 seconds for the new firmware's `/astro/firmware_build_id` message. This
+checks the build identity and micro-ROS communication, not sensor correctness
+or firmware authenticity. The firmware must reach the configured agent IP and
+port. The service has automatic restart disabled until this check succeeds.
+If flashing or the check fails, the script reports an error and stops the ROS
+service; inspect the logs and recover before starting it again. A lost power or
+USB connection during flashing may require manually entering the ESP32
+bootloader and reflashing a known-good bundle or using a debug probe. MCUboot
+does not imply automatic rollback in the current configuration.
+
+This workflow depends on the Pi's `flock`, USB permissions and the RAK USB
+bootloader behavior. It has not been validated on every board or USB topology;
+test on the actual robot before relying on unattended recovery. For ROS-only
+deployments that use UDP firmware, pass `MICROROS_TRANSPORT=udp` to
+`make deploy` (and to overlay commands), or use the firmware deployment path above.
+Existing overlay baselines need to be recreated with `make overlay-init`
+after this update so they record the micro-ROS transport and port.
+
 The robot model defaults to `waffle`. To deploy a burger instead, run
 `make deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger`. This selects the URDF
-and matching Dynamixel wheel settings at runtime. It also selects 115200 baud
-and the typical scan mode for the Burger's RPLidar A1; Waffle retains 460800
-baud and `Standard` scan mode. Lidar launch arguments can override these defaults.
+and matching Dynamixel wheel settings at runtime. LiDAR selection is independent
+of the robot model: bringup defaults to `lidar_model:=c1` (460800 baud,
+`Standard` scan mode). For an A1/A1M8, pass `lidar_model:=a1` (115200 baud,
+typical scan mode), including on Burger. Explicit `serial_baudrate` and
+`scan_mode` launch arguments still override these defaults. Compose passes
+`lidar_model:=${LIDAR_MODEL:-c1}`; to select an A1/A1M8, run
+`LIDAR_MODEL=a1 docker compose up -d --force-recreate ros` from the Compose
+directory on the Pi. The deployed image must include the launch code supporting
+`lidar_model`. See
+[bringup configuration](src/robot_bringup/README.md).
 For direct ROS launches,
 including Nav2 on another machine, set `ASTRO_ROBOT_MODEL=burger` in that
 machine's environment. See [navigation configuration](src/astro_navigation/README.md)

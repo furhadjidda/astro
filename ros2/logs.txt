@@ -1,0 +1,15 @@
+make build IMAGE="astro:humble-arm64" BUILD_JOBS="2" PARALLEL_WORKERS="2"
+make[1]: Entering directory '/projects/github_repos/astro/ros2'
+docker buildx build --platform linux/arm64 --load -f DockerFile \
+	--build-arg BUILD_JOBS=2 \
+	--build-arg PARALLEL_WORKERS=2 \
+	-t "astro:humble-arm64" .
+make[1]: Leaving directory '/projects/github_repos/astro/ros2'
+make ship PI="10.0.0.27" PI_USER="astro" IMAGE="astro:humble-arm64"
+make[1]: Entering directory '/projects/github_repos/astro/ros2'
+docker save "astro:humble-arm64" | gzip | ssh "astro@10.0.0.27" "bash -o pipefail -c 'gzip -dc | docker load'"
+Loaded image: astro:humble-arm64
+make[1]: Leaving directory '/projects/github_repos/astro/ros2'
+ssh "astro@10.0.0.27" "mkdir -p 'astro-robot'"
+ssh "astro@10.0.0.27" "cat > 'astro-robot/docker-compose.yml'" < docker-compose.yml
+ssh "astro@10.0.0.27" "IMAGE='astro:humble-arm64' ROS_DOMAIN_ID='10' RMW_IMPLEMENTATION='rmw_fastrtps_cpp' ASTRO_ROBOT_MODEL='burger' docker compose --project-name astro --file 'astro-robot/docker-compose.yml' up -d"

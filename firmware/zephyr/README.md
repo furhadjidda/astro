@@ -128,6 +128,15 @@ removes these files for the standard sysbuild directories without touching the
 module sources. `libraries/micro_ros/revisions.lock` pins the cloned repositories;
 update and test those revisions together when upgrading micro-ROS.
 
+The micro-ROS colcon builds clear inherited ROS, CMake, Python, library, and
+pkg-config search paths, and remove ROS prefix bin directories from `PATH`,
+before sourcing their own development environment. This
+prevents a sourced desktop ROS installation from being used as target firmware
+libraries. The firmware build also selects `rmw_microxrcedds`, independently
+of the host's `RMW_IMPLEMENTATION`. The Zephyr Python environment must still
+provide the required build tools and packages. After an earlier failed build with host ROS paths, use a
+pristine build to discard cached package locations.
+
 
 
 ## Debugging ESP32 S3 using gdb

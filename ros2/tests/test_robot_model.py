@@ -26,6 +26,23 @@ class Action:
         self.kwargs = kwargs
 
 
+class LaunchConfiguration(Action):
+    def perform(self, overrides):
+        if self.args[0] in overrides:
+            return overrides[self.args[0]]
+        default = self.kwargs["default"]
+        return default.perform(overrides) if isinstance(default, Action) else default
+
+
+class PythonExpression(Action):
+    def perform(self, overrides):
+        expression = "".join(
+            part.perform(overrides) if isinstance(part, Action) else part
+            for part in self.args[0]
+        )
+        return str(eval(expression, {"__builtins__": {}}))
+
+
 class LaunchDescription:
     def __init__(self, actions=None):
         self.actions = actions or []
@@ -54,9 +71,9 @@ class RobotModelTest(unittest.TestCase):
             "launch_ros.substitutions": module("launch_ros.substitutions", FindPackageShare=Action),
             "launch.substitutions": module(
                 "launch.substitutions",
-                LaunchConfiguration=Action,
+                LaunchConfiguration=LaunchConfiguration,
                 PathJoinSubstitution=Action,
-                PythonExpression=Action,
+                PythonExpression=PythonExpression,
             ),
             "launch.launch_description_sources": module(
                 "launch.launch_description_sources", PythonLaunchDescriptionSource=Action
@@ -121,11 +138,9 @@ class RobotModelTest(unittest.TestCase):
                 )
                 self.assertIs(dict(include.kwargs["launch_arguments"])["params_file"], config)
 
-    def test_bringup_selects_model_lidar_defaults(self):
+    def test_bringup_selects_lidar_defaults_independently_of_robot_model(self):
         path = DESCRIPTION_LAUNCHES[0]
-        for model, baud, scan in ((None, "460800", "Standard"),
-                                  ("waffle", "460800", "Standard"),
-                                  ("burger", "115200", "")):
+        for model in (None, "waffle", "burger"):
             with self.subTest(model=model), patch.dict(os.environ, {}, clear=True):
                 if model is not None:
                     os.environ["ASTRO_ROBOT_MODEL"] = model
@@ -133,13 +148,28 @@ class RobotModelTest(unittest.TestCase):
                     description = self.load_launch(path).generate_launch_description()
                 lidar = next(action for action in description.actions
                              if action.kwargs.get("name") == "sllidar_node")
-                for name, expected in (("serial_baudrate", baud), ("scan_mode", scan)):
-                    argument = next(action for action in description.actions
-                                    if action.args and action.args[0] == name)
-                    config = argument.kwargs["default_value"]
-                    self.assertEqual(config.args[0], name)
-                    self.assertEqual(config.kwargs["default"], expected)
-                    self.assertIs(lidar.kwargs["parameters"][0][name], config)
+                model_argument = next(
+                    action for action in description.actions
+                    if action.args and action.args[0] == "lidar_model"
+                )
+                self.assertEqual(model_argument.kwargs["default_value"], "c1")
+                self.assertEqual(model_argument.kwargs["choices"], ["a1", "c1"])
+                for selected, baud, scan in ((None, "460800", "Standard"),
+                                             ("c1", "460800", "Standard"),
+                                             ("a1", "115200", "")):
+                    overrides = {} if selected is None else {"lidar_model": selected}
+                    with self.subTest(lidar_model=selected):
+                        for name, expected in (("serial_baudrate", baud), ("scan_mode", scan)):
+                            argument = next(action for action in description.actions
+                                            if action.args and action.args[0] == name)
+                            config = argument.kwargs["default_value"]
+                            self.assertEqual(config.args[0], name)
+                            self.assertEqual(config.perform(overrides), expected)
+                            self.assertIs(lidar.kwargs["parameters"][0][name], config)
+                            self.assertEqual(
+                                config.perform({**overrides, name: "custom"}),
+                                "custom",
+                            )
 
     def test_invalid_model_is_rejected(self):
         paths = (*DESCRIPTION_LAUNCHES, NAVIGATION / "launch/navigation2.launch.py")

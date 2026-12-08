@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${PI:?Set PI}" "${IMAGE:?Set IMAGE}" "${REMOTE_DIR:?Set REMOTE_DIR}"
+: "${ROS_DOMAIN_ID:?Set ROS_DOMAIN_ID}" "${RMW_IMPLEMENTATION:?Set RMW_IMPLEMENTATION}" "${ROBOT_MODEL:?Set ROBOT_MODEL}"
+: "${MICROROS_UDP_PORT:?Set MICROROS_UDP_PORT}" "${FIRMWARE_DEVICE:?Set FIRMWARE_DEVICE}"
+
+[[ "$ROS_DOMAIN_ID" == 10 ]] || { echo "RAK firmware uses ROS domain 10." >&2; exit 1; }
+[[ "$PI" =~ ^[a-zA-Z0-9._@:-]+$ && "$PI_USER" =~ ^[a-zA-Z0-9._-]*$ &&
+   "$REMOTE_DIR" =~ ^[a-zA-Z0-9._/-]+$ && "$IMAGE" =~ ^[a-zA-Z0-9._:/-]+$ &&
+   "$RMW_IMPLEMENTATION" =~ ^[a-zA-Z0-9_]+$ && "$FIRMWARE_DEVICE" =~ ^/dev/[a-zA-Z0-9._/-]+$ &&
+   "$MICROROS_UDP_PORT" =~ ^[0-9]+$ ]] || { echo "Invalid deployment argument." >&2; exit 1; }
+case "$REMOTE_DIR" in
+    /*|*..*) echo "REMOTE_DIR must be a simple path relative to the SSH home directory." >&2; exit 1 ;;
+esac
+
+build_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+flasher_image="astro-firmware-flasher:$build_id"
+release_image="astro-firmware-release:$build_id"
+target="${PI_USER:+$PI_USER@}$PI"
+
+make build IMAGE="$IMAGE" BUILD_JOBS="$BUILD_JOBS" PARALLEL_WORKERS="$PARALLEL_WORKERS"
+python3 firmware-flasher/build.py --build-id "$build_id" --image "$flasher_image" --udp-port "$MICROROS_UDP_PORT"
+docker tag "$IMAGE" "$release_image"
+docker save "$release_image" "$flasher_image" | gzip | ssh "$target" "bash -o pipefail -c 'gzip -dc | docker load'"
+ssh "$target" "mkdir -p '$REMOTE_DIR' && cat > '$REMOTE_DIR/docker-compose.$build_id.yml'" < docker-compose.yml
+ssh "$target" bash -s -- "$REMOTE_DIR" "$release_image" "$flasher_image" "$build_id" \
+    "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$ROBOT_MODEL" "$MICROROS_UDP_PORT" "$FIRMWARE_DEVICE" \
+    < scripts/flash-on-pi.sh

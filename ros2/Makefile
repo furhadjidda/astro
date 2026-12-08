@@ -8,17 +8,29 @@ REMOTE_DIR ?= astro-robot
 ROS_DOMAIN_ID ?= 10
 RMW_IMPLEMENTATION ?= rmw_fastrtps_cpp
 ROBOT_MODEL ?= waffle
-BUILD_JOBS ?= 2
-PARALLEL_WORKERS ?= 2
+BUILD_JOBS ?= 8
+PARALLEL_WORKERS ?= 8
+UDEV_RULES_DIR ?= ../config/udev
 PACKAGE ?=
+FLASH_FIRMWARE ?= 0
+FIRMWARE_DEVICE ?= /dev/rak_19007_esp32s3
+ZEPHYR_VENV ?= $(HOME)/.venvs/zephyr-4.4
+ZEPHYR_SDK_INSTALL_DIR ?= $(HOME)/zephyr-sdk-1.0.1
+MICROROS_TRANSPORT ?= serial
+MICROROS_UDP_PORT ?= 8888
 SSH_TARGET = $(if $(PI_USER),$(PI_USER)@)$(PI)
+ifneq ($(FLASH_FIRMWARE),0)
+ifneq ($(FLASH_FIRMWARE),1)
+$(error FLASH_FIRMWARE must be 0 or 1)
+endif
+endif
 ifneq ($(ROBOT_MODEL),burger)
 ifneq ($(ROBOT_MODEL),waffle)
 $(error ROBOT_MODEL must be burger or waffle)
 endif
 endif
 
-REMOTE_COMPOSE = IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' docker compose --project-name astro --file '$(REMOTE_DIR)/docker-compose.yml'
+REMOTE_COMPOSE = IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' docker compose --project-name astro --file '$(REMOTE_DIR)/docker-compose.yml'
 
 .PHONY: setup-buildx build ship deploy logs shell check-pi overlay-init overlay-deploy overlay-reset
 
@@ -28,6 +40,7 @@ setup-buildx:
 
 build:
 	docker buildx build --platform linux/arm64 --load -f DockerFile \
+		--build-context "udev-rules=$(UDEV_RULES_DIR)" \
 		--build-arg BUILD_JOBS=$(BUILD_JOBS) \
 		--build-arg PARALLEL_WORKERS=$(PARALLEL_WORKERS) \
 		-t "$(IMAGE)" .
@@ -39,11 +52,22 @@ ship: check-pi
 	docker save "$(IMAGE)" | gzip | ssh "$(SSH_TARGET)" "bash -o pipefail -c 'gzip -dc | docker load'"
 
 deploy: check-pi
+ifeq ($(FLASH_FIRMWARE),1)
+	@test -r "$(ZEPHYR_VENV)/bin/activate" || { echo "Zephyr environment not found: $(ZEPHYR_VENV)/bin/activate. Set ZEPHYR_VENV to your Zephyr virtualenv." >&2; exit 1; }
+	@test -d "$(ZEPHYR_SDK_INSTALL_DIR)" || { echo "Zephyr SDK not found: $(ZEPHYR_SDK_INSTALL_DIR). Set ZEPHYR_SDK_INSTALL_DIR to your SDK directory." >&2; exit 1; }
+	source "$(ZEPHYR_VENV)/bin/activate"; \
+	ZEPHYR_SDK_INSTALL_DIR="$(ZEPHYR_SDK_INSTALL_DIR)" \
+		PI="$(PI)" PI_USER="$(PI_USER)" IMAGE="$(IMAGE)" REMOTE_DIR="$(REMOTE_DIR)" \
+		ROS_DOMAIN_ID="$(ROS_DOMAIN_ID)" RMW_IMPLEMENTATION="$(RMW_IMPLEMENTATION)" ROBOT_MODEL="$(ROBOT_MODEL)" \
+		BUILD_JOBS="$(BUILD_JOBS)" PARALLEL_WORKERS="$(PARALLEL_WORKERS)" \
+		MICROROS_UDP_PORT="$(MICROROS_UDP_PORT)" FIRMWARE_DEVICE="$(FIRMWARE_DEVICE)" \
+		bash scripts/deploy-firmware.sh
+else
 	$(MAKE) build IMAGE="$(IMAGE)" BUILD_JOBS="$(BUILD_JOBS)" PARALLEL_WORKERS="$(PARALLEL_WORKERS)"
 	$(MAKE) ship PI="$(PI)" PI_USER="$(PI_USER)" IMAGE="$(IMAGE)"
 	ssh "$(SSH_TARGET)" "mkdir -p '$(REMOTE_DIR)'"
-	ssh "$(SSH_TARGET)" "cat > '$(REMOTE_DIR)/docker-compose.yml'" < docker-compose.yml
-	ssh "$(SSH_TARGET)" "$(REMOTE_COMPOSE) up -d"
+	ssh "$(SSH_TARGET)" "IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' flock -n \"\$$HOME/.astro-deploy.lock\" bash -c 'cat > \"\$$1\" && docker compose --project-name astro --file \"\$$1\" up -d' _ '$(REMOTE_DIR)/docker-compose.yml'" < docker-compose.yml
+endif
 
 logs: check-pi
 	ssh -t "$(SSH_TARGET)" "$(REMOTE_COMPOSE) logs -f"
@@ -54,5 +78,6 @@ shell: check-pi
 overlay-init overlay-deploy overlay-reset: check-pi
 	PI="$(PI)" PI_USER="$(PI_USER)" IMAGE="$(IMAGE)" REMOTE_DIR="$(REMOTE_DIR)" \
 		ROS_DOMAIN_ID="$(ROS_DOMAIN_ID)" RMW_IMPLEMENTATION="$(RMW_IMPLEMENTATION)" ROBOT_MODEL="$(ROBOT_MODEL)" \
+		MICROROS_TRANSPORT="$(MICROROS_TRANSPORT)" MICROROS_UDP_PORT="$(MICROROS_UDP_PORT)" \
 		BUILD_JOBS="$(BUILD_JOBS)" PARALLEL_WORKERS="$(PARALLEL_WORKERS)" \
 		PACKAGE="$(PACKAGE)" bash scripts/overlay.sh "$@"

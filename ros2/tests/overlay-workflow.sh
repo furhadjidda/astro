@@ -9,10 +9,12 @@ scratch="${1:?Pass an empty scratch directory}"
 scratch="$(cd "$scratch" && pwd)"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 real_docker="$(command -v docker)"
-mkdir -p "$scratch/work/src/demo" "$scratch/work/scripts" "$scratch/bin" "$scratch/remote"
+mkdir -p "$scratch/work/src/demo" "$scratch/work/scripts" "$scratch/work/firmware-flasher" "$scratch/config" "$scratch/bin" "$scratch/remote"
+cp -a "$repo/../config/udev" "$scratch/config/udev"
 cp "$repo/DockerFile" "$repo/.dockerignore" "$repo/astro.repos" \
   "$repo/docker-entrypoint.sh" "$repo/docker-compose.yml" "$repo/Makefile" "$scratch/work/"
-cp "$repo/scripts/overlay.sh" "$scratch/work/scripts/"
+cp "$repo/scripts/overlay.sh" "$repo/scripts/overlay-apply-on-pi.sh" "$scratch/work/scripts/"
+cp "$repo/firmware-flasher/check_health.py" "$scratch/work/firmware-flasher/"
 printf '<package><name>demo</name></package>\n' > "$scratch/work/src/demo/package.xml"
 
 cat > "$scratch/bin/ssh" <<'EOF'
@@ -21,6 +23,9 @@ set -euo pipefail
 shift
 cd "$MOCK_REMOTE"
 export MOCK_REMOTE_CONTEXT=1
+if [[ "$1" == bash && "$2" == -s ]]; then
+  exec "$@"
+fi
 exec bash -c "$1"
 EOF
 
@@ -96,6 +101,12 @@ make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger PACKAGE=another
   -f "$MOCK_REMOTE/astro-robot/docker-compose.overlay.yml" config -q
 baseline="$(<.overlay/current)"
 [[ "$(<"$baseline/packages")" == $'another\ndemo' ]]
+printf '# changed\n' >> "$scratch/config/udev/rplidar.rules"
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger PACKAGE=demo; then
+  echo "Changed udev rules were not rejected." >&2
+  exit 1
+fi
+cp "$baseline/context/udev-rules/rplidar.rules" "$scratch/config/udev/rplidar.rules"
 export MOCK_IMAGE_CONTENT='different image content'
 if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger PACKAGE=demo; then
   echo "Mismatched Pi image was not rejected." >&2

@@ -14,7 +14,7 @@ case "$REMOTE_DIR" in
     exit 1
     ;;
 esac
-for value in "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION"; do
+for value in "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT"; do
   [[ "$value" =~ ^[a-zA-Z0-9_./:@-]+$ ]] || {
     echo "Invalid image or ROS environment value." >&2
     exit 1
@@ -24,19 +24,20 @@ case "$ROBOT_MODEL" in
   burger|waffle) ;;
   *) echo "ROBOT_MODEL must be burger or waffle." >&2; exit 1 ;;
 esac
-compose="IMAGE='$IMAGE' ROS_DOMAIN_ID='$ROS_DOMAIN_ID' RMW_IMPLEMENTATION='$RMW_IMPLEMENTATION' ASTRO_ROBOT_MODEL='$ROBOT_MODEL' docker compose --project-name astro --file '$REMOTE_DIR/docker-compose.yml'"
+compose="IMAGE='$IMAGE' ROS_DOMAIN_ID='$ROS_DOMAIN_ID' RMW_IMPLEMENTATION='$RMW_IMPLEMENTATION' ASTRO_ROBOT_MODEL='$ROBOT_MODEL' MICROROS_TRANSPORT='$MICROROS_TRANSPORT' MICROROS_UDP_PORT='$MICROROS_UDP_PORT' docker compose --project-name astro --file '$REMOTE_DIR/docker-compose.yml'"
 image_format='{{.Os}}/{{.Architecture}} {{json .RootFS}} {{json .Config}}'
 
 current_baseline() {
   test -f "$root/current" || { echo "Run make overlay-init first." >&2; exit 1; }
   baseline="$(<"$root/current")"
   test -d "$baseline" && test -f "$baseline/image-id" && test -f "$baseline/image-fingerprint" &&
-    test -f "$baseline/robot-model" || {
+    test -f "$baseline/robot-model" && test -f "$baseline/microros-transport" && test -f "$baseline/microros-port" || {
     echo "Overlay baseline is incomplete; run make overlay-init again." >&2; exit 1;
   }
   [[ "$(<"$baseline/target")" == "$target" && "$(<"$baseline/remote-dir")" == "$REMOTE_DIR" &&
      "$(<"$baseline/image")" == "$IMAGE" && "$(<"$baseline/domain")" == "$ROS_DOMAIN_ID" &&
-     "$(<"$baseline/rmw")" == "$RMW_IMPLEMENTATION" && "$(<"$baseline/robot-model")" == "$ROBOT_MODEL" ]] || {
+     "$(<"$baseline/rmw")" == "$RMW_IMPLEMENTATION" && "$(<"$baseline/robot-model")" == "$ROBOT_MODEL" &&
+     "$(<"$baseline/microros-transport")" == "$MICROROS_TRANSPORT" && "$(<"$baseline/microros-port")" == "$MICROROS_UDP_PORT" ]] || {
     echo "Target, image, remote directory, ROS environment, or robot model differs from the baseline." >&2; exit 1;
   }
 }
@@ -58,6 +59,8 @@ check_image() {
   [[ "$remote_compose" == "$local_compose" ]] || {
     echo "Pi Compose file differs from the overlay baseline." >&2; exit 1;
   }
+  checked_remote_id="$remote_id"
+  checked_compose="$local_compose"
   container_id="$(ssh "$target" "$compose ps -aq ros")"
   if [[ -z "$container_id" ]]; then
     [[ "${1:-}" == allow-missing ]] || { echo "Pi service does not exist." >&2; exit 1; }
@@ -82,11 +85,13 @@ case "${1:-}" in
     baseline="$(mktemp -d "$root/baseline.XXXXXXXX")"
     mkdir -p "$baseline/context" "$baseline/expected/install" "$baseline/expected/runtime-lib"
     tar --exclude=src/external -cf - src DockerFile .dockerignore astro.repos \
-      docker-entrypoint.sh docker-compose.yml Makefile | tar -xf - -C "$baseline/context"
+      docker-entrypoint.sh docker-compose.yml Makefile firmware-flasher/check_health.py | tar -xf - -C "$baseline/context"
+    cp -a ../config/udev "$baseline/context/udev-rules"
     make -C "$baseline/context" deploy PI="$PI" PI_USER="$PI_USER" IMAGE="$IMAGE" \
       REMOTE_DIR="$REMOTE_DIR" ROS_DOMAIN_ID="$ROS_DOMAIN_ID" \
-      RMW_IMPLEMENTATION="$RMW_IMPLEMENTATION" ROBOT_MODEL="$ROBOT_MODEL" BUILD_JOBS="$BUILD_JOBS" \
-      PARALLEL_WORKERS="$PARALLEL_WORKERS"
+      RMW_IMPLEMENTATION="$RMW_IMPLEMENTATION" ROBOT_MODEL="$ROBOT_MODEL" MICROROS_TRANSPORT="$MICROROS_TRANSPORT" \
+      MICROROS_UDP_PORT="$MICROROS_UDP_PORT" BUILD_JOBS="$BUILD_JOBS" \
+      PARALLEL_WORKERS="$PARALLEL_WORKERS" UDEV_RULES_DIR=udev-rules
     docker image inspect "$IMAGE" --format '{{.Id}}' > "$baseline/image-id"
     image_id="$(<"$baseline/image-id")"
     docker image inspect "$image_id" --format "$image_format" | sha256sum | cut -d ' ' -f1 > "$baseline/image-fingerprint"
@@ -96,6 +101,8 @@ case "${1:-}" in
     printf '%s\n' "$ROS_DOMAIN_ID" > "$baseline/domain"
     printf '%s\n' "$RMW_IMPLEMENTATION" > "$baseline/rmw"
     printf '%s\n' "$ROBOT_MODEL" > "$baseline/robot-model"
+    printf '%s\n' "$MICROROS_TRANSPORT" > "$baseline/microros-transport"
+    printf '%s\n' "$MICROROS_UDP_PORT" > "$baseline/microros-port"
     check_image
     container="$(docker create --platform linux/arm64 "$image_id")"
     trap 'docker rm "$container" >/dev/null' EXIT
@@ -125,6 +132,10 @@ case "${1:-}" in
         echo "$file changed; create a new baseline with make overlay-init." >&2; exit 1;
       }
     done
+    if ! diff -qr ../config/udev "$baseline/context/udev-rules"; then
+      echo "udev rules changed; create a new baseline with make overlay-init." >&2
+      exit 1
+    fi
     if ! diff -u "$baseline/manifests" <(manifest_hashes "$PWD"); then
       echo "Package manifests changed; create a new baseline." >&2
       exit 1
@@ -157,14 +168,18 @@ services:
       - 'source /opt/ros/humble/setup.bash && source /ws/install/setup.bash && source /opt/astro-overlay/local_setup.bash && exec "\$\$@"'
       - --
 EOF
-    ssh "$target" "$compose --file '$REMOTE_DIR/docker-compose.overlay.next.yml' up -d && mv '$REMOTE_DIR/docker-compose.overlay.next.yml' '$REMOTE_DIR/docker-compose.overlay.yml'"
+    ssh "$target" bash -s -- "$REMOTE_DIR" "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" \
+      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" deploy \
+      < scripts/overlay-apply-on-pi.sh
     echo "Overlay deployed for: $packages"
     ;;
 
   overlay-reset)
     current_baseline
     check_image allow-missing
-    ssh "$target" "$compose up -d"
+    ssh "$target" bash -s -- "$REMOTE_DIR" "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" \
+      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" reset \
+      < scripts/overlay-apply-on-pi.sh
     : > "$baseline/packages"
     echo "Baseline service restored. Overlay files were retained on the Pi."
     ;;
