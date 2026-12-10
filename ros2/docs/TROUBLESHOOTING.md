@@ -99,11 +99,20 @@ ros2 node list
 ros2 topic list
 ```
 
-The defaults are domain `10` and `rmw_fastrtps_cpp`. Check logs if an expected
+The defaults are domain `10` and `rmw_cyclonedds_cpp`. Check logs if an expected
 node is missing; a package being installed does not prove its node started.
 If another machine cannot see topics, verify matching domain and middleware
 configuration, network connectivity, and firewall/multicast settings. Topic
 discovery and receipt are separate checks.
+The micro-ROS agent uses Fast DDS even with Cyclone ROS nodes. Confirm that the
+firmware reaches the agent and that its topics are received across the DDS
+boundary. Stop the ROS CLI daemon with `ros2 daemon stop` after switching RMWs.
+
+Compose sets Cyclone DDS `DontRoute` to `true` for same-subnet communication.
+This excludes off-subnet advertised addresses, such as a desktop's Docker
+bridge address that also exists locally on the Pi. If DDS must communicate
+across routed networks, remove or revise this setting in `docker-compose.yml`
+and verify discovery and message delivery before restarting the robot.
 
 Still in the **container shell**:
 

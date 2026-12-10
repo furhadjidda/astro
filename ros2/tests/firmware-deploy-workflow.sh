@@ -35,15 +35,18 @@ set -euo pipefail
 [[ "$VIRTUAL_ENV" == "$EXPECTED_VENV" ]]
 [[ "$PATH" == "$VIRTUAL_ENV/bin:"* ]]
 [[ "$ZEPHYR_SDK_INSTALL_DIR" == "$EXPECTED_SDK" ]]
+[[ "$RMW_IMPLEMENTATION" == "$EXPECTED_RMW" ]]
 echo deployed >> "$MOCK_LOG"
 EOF
 export EXPECTED_VENV="$HOME/.venvs/zephyr-4.4" EXPECTED_SDK="$HOME/zephyr-sdk-1.0.1"
+export EXPECTED_RMW=rmw_cyclonedds_cpp
 make_deploy() {
     make --no-print-directory -C "$scratch/deploy" -f "$repo/Makefile" \
         deploy PI=pi.local FLASH_FIRMWARE=1 "$@"
 }
 make_deploy
 grep -q '^deployed$' "$MOCK_LOG"
+EXPECTED_RMW=rmw_fastrtps_cpp make_deploy RMW_IMPLEMENTATION=rmw_fastrtps_cpp
 mkdir -p "$scratch/custom venv/bin" "$scratch/custom sdk"
 cat > "$scratch/custom venv/bin/activate" <<'EOF'
 export VIRTUAL_ENV="$EXPECTED_VENV"
@@ -63,7 +66,7 @@ done
 export BUILD_ID=0123456789abcdef0123456789abcdef
 cd "$scratch/remote"
 ln -s /dev/null "$scratch/firmware-device"
-args=(astro-robot ros-image flash-image "$BUILD_ID" 10 rmw_fastrtps_cpp waffle 8888 "$scratch/firmware-device")
+args=(astro-robot ros-image flash-image "$BUILD_ID" 10 rmw_cyclonedds_cpp waffle 8888 "$scratch/firmware-device")
 mkdir astro-robot
 run_case() {
     : > "$MOCK_LOG"

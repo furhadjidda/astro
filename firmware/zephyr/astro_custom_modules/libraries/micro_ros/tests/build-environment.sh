@@ -49,7 +49,7 @@ export MOCK_BIN="$scratch/bin"
 export PATH="$MOCK_BIN:/ros-host/bin:/ros-overlay/bin:$PATH"
 export AMENT_PREFIX_PATH=/ros-host:/ros-overlay CMAKE_PREFIX_PATH=/ros-host COLCON_PREFIX_PATH=/ros-overlay
 export PYTHONPATH=/ros-host LD_LIBRARY_PATH=/ros-host PKG_CONFIG_PATH=/ros-host
-export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 
 make -f "$module/libmicroros.mk" COMPONENT_PATH="$module" BUILD_DIR="$build" \
     "$build/micro_ros_dev/install"
