@@ -125,9 +125,10 @@ COPY --from=overlay-builder /overlay/install/ /
 FROM ${ROS_CORE} AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive \
-    RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+    RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3-rosdep libusb-1.0-0 libudev1 \
+      ros-humble-rmw-cyclonedds-cpp \
       ros-humble-depthai-ros-v3 \
       ros-humble-robot-state-publisher ros-humble-joint-state-publisher \
     && rm -rf /var/lib/apt/lists/*

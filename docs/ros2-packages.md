@@ -95,13 +95,25 @@ ros2 launch foxglove_bridge foxglove_bridge_launch.xml
 
 ## Host ↔ Pi4 Network Setup
 
+Install Cyclone DDS on the development host and any Pi host running ROS nodes
+outside the Astro container:
+
+```bash
+sudo apt install ros-humble-rmw-cyclonedds-cpp
+```
+
 Both machines must be on the same network and share ROS domain settings:
 
 ```bash
-# Add to ~/.bashrc on BOTH host and Pi4
+# Add to ~/.bashrc on each machine running ROS nodes outside the container
 export ROS_DOMAIN_ID=10
-export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 ```
+
+The Pi container defaults to these settings independently of the host shell.
+After changing RMWs, run `ros2 daemon stop` before using the ROS CLI again.
+The Zephyr firmware still uses `rmw_microxrcedds` and the micro-ROS agent still
+uses Fast DDS, so validate DDS discovery and sensor data across that boundary.
 
 Verify with:
 ```bash

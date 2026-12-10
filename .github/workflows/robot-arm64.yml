@@ -37,7 +37,7 @@ jobs:
           test "$(docker image inspect astro:humble-arm64 --format '{{.Os}}/{{.Architecture}}')" = linux/arm64
           docker run --rm --platform linux/arm64 astro:humble-arm64 bash -c '
             set -e
-            for package in robot_bringup astro_dynamixel_odometry sllidar_ros2 realsense2_camera micro_ros_agent astro_depthai_test; do
+            for package in robot_bringup astro_dynamixel_odometry sllidar_ros2 realsense2_camera micro_ros_agent astro_depthai_test rmw_cyclonedds_cpp rmw_fastrtps_cpp; do
               ros2 pkg prefix "$package"
             done
             ros2 launch robot_bringup robot_base.launch.py --show-args
@@ -48,6 +48,13 @@ jobs:
           mkdir -p /tmp/astro-image-udev
           docker cp "$container:/usr/share/astro/udev/." /tmp/astro-image-udev/
           diff -qr config/udev /tmp/astro-image-udev
+
+      - name: Check DDS interoperability
+        run: |
+          docker run --rm --platform linux/arm64 \
+            -e ROS_DOMAIN_ID=83 -e ROS_LOCALHOST_ONLY=1 \
+            -v "$GITHUB_WORKSPACE/ros2/tests:/tests:ro" \
+            astro:humble-arm64 bash /tests/rmw-interop.sh
 
       - name: Choose image tag
         if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]')

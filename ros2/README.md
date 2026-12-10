@@ -71,8 +71,16 @@ loading finishes. No code is compiled on the Pi.
 The service is named `ros` in Compose project `astro`, so the container is
 normally named `astro-ros-1`. It runs
 `ros2 launch robot_bringup robot_base.launch.py`, with `ROS_DOMAIN_ID=10` and
-`RMW_IMPLEMENTATION=rmw_fastrtps_cpp` by default. DepthAI is not started by
+`RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` by default. DepthAI is not started by
 this launch; see the [DepthAI smoke test](docs/PI_SETUP.md#pi-smoke-tests).
+
+Install `ros-humble-rmw-cyclonedds-cpp` on a desktop running ROS nodes and set
+`ROS_DOMAIN_ID=10` and `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` there.
+After switching RMWs, run `ros2 daemon stop` before using the ROS CLI again.
+The micro-ROS agent still uses Fast DDS and the Zephyr firmware uses
+`rmw_microxrcedds`; verify sensor messages and reconnects on the actual robot.
+To roll back the ROS nodes, deploy with `RMW_IMPLEMENTATION=rmw_fastrtps_cpp`
+and set the same value in the desktop ROS environment.
 
 ### Deploy the RAK Zephyr firmware with ROS
 

@@ -150,12 +150,14 @@ make shell PI=pi.local PI_USER=ubuntu
 `REMOTE_DIR`, `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `BUILD_JOBS`, and
 `PARALLEL_WORKERS` as make variables when needed. Use the same `IMAGE` and
 `REMOTE_DIR` for later `logs` and `shell` commands. Defaults are domain 10 and
-Fast DDS. The deploy target builds on the desktop, streams a compressed image
+Cyclone DDS; the micro-ROS agent continues to use Fast DDS. The deploy target
+builds on the desktop, streams a compressed image
 over SSH, copies Compose to `astro-robot/` in the SSH user's home, and starts
 the service. Nothing is compiled on the Pi.
 
-GitHub Actions runs the ARM64 image build and a hardware-free package and
-launch-argument check on pushes to `main` and pull requests targeting `main`.
+GitHub Actions runs the ARM64 image build and hardware-free package,
+launch-argument, and Cyclone/Fast DDS topic checks on pushes to `main` and
+pull requests targeting `main`.
 Successful main and eligible same-repository PR builds are published to GHCR;
 fork and Dependabot PRs are build-only. See the [development guide](../README.md#optional-transfer-through-a-registry)
 for tags and Pi usage. CI does not deploy to the Pi or verify hardware. Clean
