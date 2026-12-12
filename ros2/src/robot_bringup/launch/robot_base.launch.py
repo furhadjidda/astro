@@ -50,6 +50,7 @@ def generate_launch_description():
         "enable_microros": "true",
         "enable_lidar": "true",
         "enable_realsense": "true",
+        "enable_oak": "false",
         "enable_dynamixel": "true",
     }
 
@@ -58,6 +59,43 @@ def generate_launch_description():
     # Declare launch arguments for each node
     for arg_name, default_value in node_configs.items():
         ld.add_action(DeclareLaunchArgument(arg_name, default_value=default_value))
+
+    ld.add_action(
+        DeclareLaunchArgument(
+            "oak_camera_mode",
+            default_value="rgb",
+            choices=["rgb", "rgbd"],
+            description="OAK-D Lite: RGB only, or RGB + stereo depth for SLAM",
+        )
+    )
+    oak_args = [
+        ("oak_name", "oak", "OAK camera node and TF prefix"),
+        ("oak_parent_frame", "base_link", "Parent TF frame for the OAK camera"),
+        ("oak_cam_pos_x", "0.0", "Camera mount X position in metres"),
+        ("oak_cam_pos_y", "0.0", "Camera mount Y position in metres"),
+        ("oak_cam_pos_z", "0.0", "Camera mount Z position in metres"),
+        ("oak_cam_roll", "0.0", "Camera mount roll in radians"),
+        ("oak_cam_pitch", "0.0", "Camera mount pitch in radians"),
+        ("oak_cam_yaw", "0.0", "Camera mount yaw in radians"),
+        (
+            "oak_params_file",
+            PathJoinSubstitution(
+                [
+                    FindPackageShare("astro_oak_d_lite"),
+                    "config",
+                    [LaunchConfiguration("oak_camera_mode"), "_smoke.yaml"],
+                ]
+            ),
+            "OAK driver YAML; overrides the selected mode's profile",
+        ),
+    ]
+    for arg_name, default_value, description in oak_args:
+        ld.add_action(
+            DeclareLaunchArgument(
+                arg_name, default_value=default_value, description=description,
+                condition=IfCondition(LaunchConfiguration("enable_oak")),
+            )
+        )
 
     # Helper function to get IfCondition
     def is_enabled(node_name):
@@ -251,6 +289,31 @@ def generate_launch_description():
         condition=is_enabled("enable_realsense"),
     )
 
+    oak_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [
+                    FindPackageShare("astro_oak_d_lite"),
+                    "launch",
+                    "rgb_stereo_smoke.launch.py",
+                ]
+            )
+        ),
+        launch_arguments={
+            "camera_mode": LaunchConfiguration("oak_camera_mode"),
+            "name": LaunchConfiguration("oak_name"),
+            "parent_frame": LaunchConfiguration("oak_parent_frame"),
+            "cam_pos_x": LaunchConfiguration("oak_cam_pos_x"),
+            "cam_pos_y": LaunchConfiguration("oak_cam_pos_y"),
+            "cam_pos_z": LaunchConfiguration("oak_cam_pos_z"),
+            "cam_roll": LaunchConfiguration("oak_cam_roll"),
+            "cam_pitch": LaunchConfiguration("oak_cam_pitch"),
+            "cam_yaw": LaunchConfiguration("oak_cam_yaw"),
+            "params_file": LaunchConfiguration("oak_params_file"),
+        }.items(),
+        condition=is_enabled("enable_oak"),
+    )
+
     ros_time_publisher = Node(
         package="ros_time", executable="ros_time", name="ros_time", output="screen"
     )
@@ -263,6 +326,7 @@ def generate_launch_description():
     )
 
     ld.add_action(realsense_launch)
+    ld.add_action(oak_launch)
     ld.add_action(microros_serial_node)
     ld.add_action(microros_udp_node)
     ld.add_action(odometry_tf2_broadcaster)

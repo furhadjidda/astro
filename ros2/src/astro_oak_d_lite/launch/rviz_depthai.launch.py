@@ -9,7 +9,7 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     default_rviz = os.path.join(
-        get_package_share_directory("astro_depthai_test"),
+        get_package_share_directory("astro_oak_d_lite"),
         "rviz",
         "depthai_pointcloud.rviz",
     )

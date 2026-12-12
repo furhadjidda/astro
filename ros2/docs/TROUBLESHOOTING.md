@@ -12,6 +12,19 @@ The Dynamixel driver enables motor torque. These checks do not command motion.
 
 ## 1. Check deployment and service status
 
+### ARM64 image build: OpenSSL or QEMU errors
+
+The image build passes explicit OpenSSL library paths when configuring
+`astro_dynamixel_odometry`, matching the existing micro-ROS agent build.
+This addresses CMake reporting missing OpenSSL libraries even though
+`libssl-dev` is installed.
+If the log also reports a QEMU segmentation fault, that is a separate emulation
+failure; this search path does not prevent or repair emulator crashes. Check
+the complete build log and ARM64 emulation setup before retrying. `make
+setup-buildx` installs host-wide ARM64 binfmt handlers, so use it only if
+appropriate for the host and its other workloads. For a lower-concurrency
+retry, use `make build BUILD_JOBS=2 PARALLEL_WORKERS=2`.
+
 On the **desktop**:
 
 ```bash
@@ -236,16 +249,45 @@ robot launch disables RealSense depth and infrared streams, so don't expect
 depth topics from that configuration. Check USB connection, host udev rules,
 and launch logs if detection fails.
 
-DepthAI is **not** started by the default robot launch. With no other process
-using the OAK, run inside the sourced container shell:
+### OAK-D Lite camera
+
+The deployed service does not start OAK by default. Secure the robot and
+redeploy from the desktop:
 
 ```bash
-ros2 launch astro_depthai_test rgb_stereo_smoke.launch.py
+make deploy PI=pi.local PI_USER=pi ENABLE_OAK=true OAK_CAMERA_MODE=rgb
+make logs PI=pi.local PI_USER=pi
 ```
 
-Check its output and, in a second sourced shell, `ros2 node list` and
-`ros2 topic list`. The launch defaults to `camera_model:=OAK-D`; confirm the
-actual OAK model and parameters. Stop the test with Ctrl+C.
+Use `OAK_CAMERA_MODE=rgbd` for stereo depth. The variables also work with
+`FLASH_FIRMWARE=1`. Keep the same settings on subsequent deployments and
+overlay operations. A container restart does not apply new launch arguments.
+
+In the sourced container shell, check the component node, its actual publisher,
+and live images (default name and namespace shown):
+
+```bash
+ros2 node list | grep oak
+ros2 topic list | grep oak
+ros2 topic info -v /oak/rgb/image_raw
+timeout 20s ros2 topic hz /oak/rgb/image_raw
+```
+
+The driver is a component, normally named `/oak`, in an `oak_container`, not
+a node named after the package. A listed topic does not prove images are
+arriving: check publisher count, endpoint QoS, and the measured rate (the
+Humble `hz` command subscribes with sensor-data QoS). If the
+node or frames are missing, inspect the launch logs for DepthAI/USB errors,
+check the camera's USB connection and power, and ensure no other process owns
+it. Check in the Pi container first; if that works but a desktop viewer does
+not, check its ROS domain, DDS connectivity, topic selection and QoS. For RViz,
+add an Image display, select the image topic, and use compatible QoS (try
+Best Effort). Use `ros2 topic list` if the camera name was customized.
+
+For a standalone diagnostic, first stop the deployed OAK driver or deploy with
+`ENABLE_OAK=false`, then run `ros2 launch astro_oak_d_lite
+rgb_stereo_smoke.launch.py camera_mode:=rgb` in a sourced container shell.
+Never run two drivers against the same camera.
 
 ## 4. Collect useful diagnostics
 

@@ -15,7 +15,7 @@ ROS 2 Humble packages that run on the Raspberry Pi 4 (or development host).
 | `astro_cartographer` | `astro_cartographer` | Launch | Standalone Cartographer launch (without IMU filter) |
 | `astro_navigation` | `astro_navigation2` | Launch | Nav2 bringup with pre-built map |
 | `astro_teleop_twist_joy` | `astro_teleop` | Python | Teleoperation publisher (`cmd_vel`) |
-| `astro_depthai_test` | `astro_depthai_test` | Launch | OAK-D Lite RGBD smoke test and RViz launcher |
+| `astro_oak_d_lite` | `astro_oak_d_lite` | Launch | OAK-D Lite RGBD smoke test and RViz launcher |
 | `astro_ros_agent_watcher` | `ros_agent_watcher` | Python | micro-ROS agent watchdog (auto-restart on heartbeat timeout) |
 | `ros_time_publisher` | `ros_time` | Python | Publishes ROS clock on `/ros_time` for micro-ROS sync |
 

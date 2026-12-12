@@ -26,6 +26,39 @@ to use 115200 baud and the lidar's typical scan mode:
 ros2 launch robot_bringup robot_base.launch.py lidar_model:=a1
 ```
 
+### OAK-D Lite camera
+
+Enable the OAK camera in place of RealSense for a normal RGB feed:
+
+```bash
+ros2 launch robot_bringup robot_base.launch.py \
+    enable_realsense:=false enable_oak:=true oak_camera_mode:=rgb
+```
+
+For color + stereo depth and point clouds as RGBD SLAM inputs:
+
+```bash
+ros2 launch robot_bringup robot_base.launch.py \
+    enable_realsense:=false enable_oak:=true oak_camera_mode:=rgbd \
+    oak_cam_pos_x:=0.10 oak_cam_pos_z:=0.20
+```
+
+Replace the example mount coordinates with your measured camera pose.
+Bringup attaches the camera's calibration-based TF tree to `base_link`.
+This launches the camera only; start and configure your SLAM or robot-control
+application separately. OAK and RealSense enable flags are independent, so both
+can be enabled if needed.
+
+For application-specific settings, pass
+`oak_params_file:=/absolute/path/camera.yaml`. This replaces the mode's default
+profile; keep the YAML pipeline consistent with `oak_camera_mode`.
+See the [camera package guide](../astro_oak_d_lite/README.md) for profiles,
+topics, and runtime dependencies.
+
+For the Pi Docker deployment, use `make deploy ... ENABLE_OAK=true
+OAK_CAMERA_MODE=rgb` (or `rgbd`); see the
+[deployment guide](../../README.md#deploy-to-the-pi).
+
 Both use `/dev/rplidar` by default. Explicit `serial_port`, `serial_baudrate`,
 and `scan_mode` arguments still override the defaults. For example, use
 `scan_mode:="''"` to select the typical mode from the command line.
@@ -42,6 +75,13 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 | `enable_lidar` | `true` | Start RPLidar driver |
 | `lidar_model` | `c1` | RPLidar model: `a1` (A1/A1M8) or `c1`; sets baudrate and scan-mode defaults |
 | `enable_realsense` | `true` | Start RealSense D455 camera |
+| `enable_oak` | `false` | Start OAK-D Lite camera |
+| `oak_camera_mode` | `rgb` | `rgb` for color only; `rgbd` for color, depth, and point cloud |
+| `oak_params_file` | Mode-specific camera YAML | Override camera profile |
+| `oak_name` | `oak` | Camera node name and TF prefix |
+| `oak_parent_frame` | `base_link` | Parent frame for camera TF |
+| `oak_cam_pos_x/y/z` | `0.0` | Measured mounting translation in metres |
+| `oak_cam_roll/pitch/yaw` | `0.0` | Measured mounting rotation in radians |
 | `enable_dynamixel` | `true` | Start Dynamixel servo driver with odometry |
 | `microros_transport` | `serial` | micro-ROS transport: `serial` or `udp` |
 | `microros_dev` | `/dev/ttyACM0` | Serial device for micro-ROS agent |
@@ -55,6 +95,7 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 - `sllidar_node` — RPLidar driver (when enabled)
 - `robot_state_publisher` + `joint_state_publisher` — URDF-based TF tree
 - `realsense2_camera` — Intel RealSense D455 (when enabled)
+- `depthai_ros_driver_v3` — OAK-D Lite RGB or RGBD camera (when enabled)
 - `ros_time_publisher` — 1 kHz clock for micro-ROS sync
 - `astro_sensor` — Sensor timestamp synchronization
 - Static TF publishers: `base_link → base_footprint`, `imu_link`, `laser`, `camera_link`

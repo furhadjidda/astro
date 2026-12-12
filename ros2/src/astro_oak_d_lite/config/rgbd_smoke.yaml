@@ -1,4 +1,4 @@
-/oak:
+/**:
   ros__parameters:
     pipeline_gen:
       i_nn_type: none
@@ -14,12 +14,14 @@
 
     # Reduce frame rate to make USB2/HIGH links more stable.
     rgb:
+      i_publish_topic: true
       i_fps: 10.0
       i_width: 640
       i_height: 400
       i_synced: true
 
     stereo:
+      i_publish_topic: true
       i_depth_preset: DEFAULT
       i_fps: 10.0
       i_subpixel: false
@@ -39,7 +41,7 @@
 
     # Keep host-side sync on for consistent RGBD output rate.
     rgbd:
-      i_publish_topic: false
+      i_publish_topic: true
       i_run_sync_on_host: true
       i_num_threads: 2
       i_max_q_size: 1
