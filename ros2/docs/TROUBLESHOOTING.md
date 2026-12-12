@@ -108,6 +108,24 @@ The micro-ROS agent uses Fast DDS even with Cyclone ROS nodes. Confirm that the
 firmware reaches the agent and that its topics are received across the DDS
 boundary. Stop the ROS CLI daemon with `ros2 daemon stop` after switching RMWs.
 
+### micro-ROS agent not receiving firmware
+
+If a desktop agent receives firmware messages but the Pi agent does not, the
+firmware may still be configured to contact the desktop. On the Pi, use
+`ip -4 -br addr` to find its IPv4 address reachable from the board's Wi-Fi
+network. On the desktop, check `CONFIG_MICROROS_AGENT_IP` in
+`firmware/zephyr/app_microros_node/local.conf`: it must be that Pi address,
+not the desktop or a Docker bridge address. Check that
+`CONFIG_MICROROS_AGENT_PORT` matches the Pi agent's `MICROROS_UDP_PORT`
+(default `8888`). Follow the [firmware configuration instructions](../README.md#configure-the-firmwares-agent-address),
+then rebuild and reflash if either setting changes.
+
+Check the agent startup output with `make logs PI=pi.local PI_USER=pi` on the
+desktop. A failed firmware deployment stops the service but prints its recent
+logs; don't restart it until the robot is secured and the failure is understood.
+If the address and port match, also check board Wi-Fi connectivity, firewall
+rules, and whether another process on the Pi already owns the UDP port.
+
 Compose sets Cyclone DDS `DontRoute` to `true` for same-subnet communication.
 This excludes off-subnet advertised addresses, such as a desktop's Docker
 bridge address that also exists locally on the Pi. If DDS must communicate

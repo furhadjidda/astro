@@ -138,6 +138,7 @@ def generate_launch_description():
         executable="micro_ros_agent",
         name="micro_ros_agent_serial",
         arguments=["serial", "--dev", LaunchConfiguration("microros_dev")],
+        output="screen",
         condition=microros_mode_is("serial"),
     )
     microros_udp_node = Node(
@@ -145,6 +146,7 @@ def generate_launch_description():
         executable="micro_ros_agent",
         name="micro_ros_agent_udp",
         arguments=["udp4", "--port", LaunchConfiguration("microros_udp_port")],
+        output="screen",
         condition=microros_mode_is("udp"),
     )
     odometry_tf2_broadcaster = Node(

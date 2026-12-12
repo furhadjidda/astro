@@ -33,6 +33,9 @@ Burger deployments using an A1 must now explicitly pass `lidar_model:=a1`.
 
 ## Launch Arguments
 
+Direct launches default to serial. The Pi Compose deployment overrides this
+to UDP on port 8888; see the [Pi deployment guide](../../README.md).
+
 | Argument | Default | Description |
 |----------|---------|-------------|
 | `enable_microros` | `true` | Start micro-ROS agent |

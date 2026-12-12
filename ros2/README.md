@@ -74,6 +74,14 @@ normally named `astro-ros-1`. It runs
 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` by default. DepthAI is not started by
 this launch; see the [DepthAI smoke test](docs/PI_SETUP.md#pi-smoke-tests).
 
+The Pi container starts the micro-ROS agent over UDP on port 8888 with bringup.
+Configure the firmware to connect to the Pi's IP address and that port, and
+stop any other agent on the Pi using the same port. Use `make logs PI=pi.local
+PI_USER=pi` to check the agent output. Override the port with
+`MICROROS_UDP_PORT=...`, or use `MICROROS_TRANSPORT=serial` for serial firmware;
+pass the same overrides to deployment and overlay commands. Direct ROS launches
+still default to serial.
+
 Install `ros-humble-rmw-cyclonedds-cpp` on a desktop running ROS nodes and set
 `ROS_DOMAIN_ID=10` and `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` there.
 After switching RMWs, run `ros2 daemon stop` before using the ROS CLI again.
@@ -112,6 +120,35 @@ Before using it:
   The generated firmware may contain Wi-Fi credentials: protect the Docker
   images, the Pi's Docker storage and backups, and do not publish them.
 
+#### Configure the firmware's agent address
+
+On the **Pi**, identify the IPv4 address reachable from the board's Wi-Fi
+network, for example with `ip -4 -br addr`. Choose the Pi's network interface,
+not a Docker bridge or the desktop's address. A DHCP reservation can keep this
+address stable.
+
+On the **desktop**, from `ros2/`, create the local configuration only if it
+doesn't already exist:
+
+```bash
+test -e ../firmware/zephyr/app_microros_node/local.conf || \
+  cp ../firmware/zephyr/app_microros_node/local.conf.example \
+     ../firmware/zephyr/app_microros_node/local.conf
+```
+
+Edit that `local.conf`, keeping any existing Wi-Fi credentials, and set:
+
+```ini
+CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
+CONFIG_MICROROS_AGENT_PORT="8888"
+```
+
+Replace the placeholder with the Pi's actual IPv4 address. The port must
+match `MICROROS_UDP_PORT` used for deployment (default `8888`). The file is
+git-ignored and may contain Wi-Fi credentials; don't commit or share it.
+These settings are compiled into the firmware, so rebuild and reflash after
+changing them. See [micro-ROS troubleshooting](docs/TROUBLESHOOTING.md#micro-ros-agent-not-receiving-firmware).
+
 From `ros2/` on the desktop:
 
 ```bash
@@ -140,23 +177,22 @@ and firmware build ID remain paired. Images accumulate on the Pi and may
 contain secrets; manage retention deliberately.
 
 After flashing, the script starts ROS with the UDP micro-ROS agent and waits up
-to 90 seconds for the new firmware's `/astro/firmware_build_id` message. This
+to 180 seconds for the new firmware's `/astro/firmware_build_id` message. This
 checks the build identity and micro-ROS communication, not sensor correctness
 or firmware authenticity. The firmware must reach the configured agent IP and
 port. The service has automatic restart disabled until this check succeeds.
-If flashing or the check fails, the script reports an error and stops the ROS
-service; inspect the logs and recover before starting it again. A lost power or
-USB connection during flashing may require manually entering the ESP32
+If flashing or the check fails, the script prints recent ROS service logs and
+stops the service; inspect the agent logs and recover before starting it again.
+If an agent on the desktop receives the firmware but the Pi does not, check
+the [firmware's agent address](#configure-the-firmwares-agent-address).
+A lost power or USB connection during flashing may require manually entering the ESP32
 bootloader and reflashing a known-good bundle or using a debug probe. MCUboot
 does not imply automatic rollback in the current configuration.
 
 This workflow depends on the Pi's `flock`, USB permissions and the RAK USB
 bootloader behavior. It has not been validated on every board or USB topology;
-test on the actual robot before relying on unattended recovery. For ROS-only
-deployments that use UDP firmware, pass `MICROROS_TRANSPORT=udp` to
-`make deploy` (and to overlay commands), or use the firmware deployment path above.
-Existing overlay baselines need to be recreated with `make overlay-init`
-after this update so they record the micro-ROS transport and port.
+test on the actual robot before relying on unattended recovery. Recreate
+existing overlay baselines with `make overlay-init` after this Compose change.
 
 The robot model defaults to `waffle`. To deploy a burger instead, run
 `make deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger`. This selects the URDF
