@@ -102,6 +102,19 @@ make shell PI=pi.local PI_USER=ubuntu
 Use `ROBOT_MODEL=burger` for the DC-motor robot. The container starts
 `robot_base.launch.py` automatically with UDP micro-ROS on port `8888`.
 
+The OAK-D Lite is disabled by default. To include it in the deployed service:
+
+```bash
+make deploy PI=pi.local PI_USER=ubuntu ENABLE_OAK=true OAK_CAMERA_MODE=rgb
+```
+
+Use `OAK_CAMERA_MODE=rgbd` for RGB plus stereo depth and point clouds. The
+same variables work with `FLASH_FIRMWARE=1`. Keep them consistent for later
+deployments and overlay commands; `make restart` alone does not change the
+running service's launch arguments. Changing the mode requires a deployment
+or service recreation. Existing overlay baselines must be reinitialized after
+changing Compose or these camera settings.
+
 The image is built on the desktop and transferred to the Pi. The Pi does not
 compile ROS 2 source packages.
 

@@ -4,11 +4,11 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 
 
 def generate_launch_description():
-    local_share = get_package_share_directory("astro_depthai_test")
+    local_share = get_package_share_directory("astro_oak_d_lite")
     driver_pkg = "depthai_ros_driver_v3"
     driver_share = get_package_share_directory(driver_pkg)
 
@@ -22,15 +22,18 @@ def generate_launch_description():
     cam_pitch = LaunchConfiguration("cam_pitch", default="0.0")
     cam_yaw = LaunchConfiguration("cam_yaw", default="0.0")
     rs_compat = LaunchConfiguration("rs_compat", default="False")
+    camera_mode = LaunchConfiguration("camera_mode", default="rgbd")
     params_file = LaunchConfiguration(
         "params_file",
-        default=os.path.join(local_share, "config", "rgbd_smoke.yaml"),
+        default=PathJoinSubstitution(
+            [local_share, "config", [camera_mode, "_smoke.yaml"]]
+        ),
     )
 
     # Keep RViz separate: this smoke launch intentionally disables RViz.
     smoke_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
-            os.path.join(driver_share, "launch", "rgbd_pcl.launch.py")
+            os.path.join(driver_share, "launch", "driver.launch.py")
         ),
         launch_arguments={
             "name": name,
@@ -45,11 +48,18 @@ def generate_launch_description():
             "params_file": params_file,
             "use_rviz": "False",
             "rs_compat": rs_compat,
+            "pointcloud.enable": "false",
         }.items(),
     )
 
     return LaunchDescription(
         [
+            DeclareLaunchArgument(
+                "camera_mode",
+                default_value="rgbd",
+                choices=["rgb", "rgbd"],
+                description="RGB only, or RGB + stereo depth for SLAM",
+            ),
             DeclareLaunchArgument("name", default_value=name),
             DeclareLaunchArgument("camera_model", default_value=camera_model),
             DeclareLaunchArgument("parent_frame", default_value=parent_frame),

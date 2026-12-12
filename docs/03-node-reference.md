@@ -42,7 +42,7 @@ ros2 run tf2_tools view_frames
 | `astro_sensor_publisher` | Re-stamp synchronized micro-ROS sensor messages | [Package README](../ros2/src/astro_sensor_publisher/README.md) |
 | `ros_time_publisher` | Publish `/ros_time` for micro-ROS clock sync | [Package README](../ros2/src/ros_time_publisher/README.md) |
 | `astro_ros_agent_watcher` | Restart/recover the micro-ROS agent | [Package README](../ros2/src/astro_ros_agent_watcher/README.md) |
-| `astro_depthai_test` | OAK-D smoke test and RGB/depth visualization | [Package README](../ros2/src/astro_depthai_test/README.md) |
+| `astro_oak_d_lite` | OAK-D smoke test and RGB/depth visualization | [Package README](../ros2/src/astro_oak_d_lite/README.md) |
 
 ## Mapping and navigation
 

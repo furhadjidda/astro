@@ -224,17 +224,19 @@ motor mode messages; confirm `/odom` and `/scan` contain live data. These
 commands do not independently verify motor IDs or physically command motion.
 Device ownership/baud rate and the lidar scan mode must match the hardware.
 
-DepthAI is **not** included in `robot_base.launch.py`. Start its existing
-smoke launch separately, while no other process owns that camera:
+The OAK camera is optional and is disabled by default. To start it as part of
+bringup, deploy from the desktop with `ENABLE_OAK=true` and
+`OAK_CAMERA_MODE=rgb` (or `rgbd` for depth). See the
+[deployment guide](../README.md#deploy-to-the-pi). To test separately instead,
+with no other process owning the camera, run inside the sourced container:
 
 ```bash
-ros2 launch astro_depthai_test rgb_stereo_smoke.launch.py
+ros2 launch astro_oak_d_lite rgb_stereo_smoke.launch.py
 ```
 
-Check the output and `ros2 topic list` in another shell. TODO(confirm): OAK
-model and launch parameters. The micro-ROS device and RealSense configuration
-also require connected, compatible hardware; an image build alone cannot
-verify them.
+Check the output and follow the [OAK diagnostics](TROUBLESHOOTING.md#oak-d-lite-camera)
+in another shell. The micro-ROS device and RealSense configuration also
+require connected, compatible hardware; an image build alone cannot verify them.
 
 For service status, common deployment errors, and further diagnostics, see
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

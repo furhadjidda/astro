@@ -8,8 +8,8 @@ REMOTE_DIR ?= astro-robot
 ROS_DOMAIN_ID ?= 10
 RMW_IMPLEMENTATION ?= rmw_cyclonedds_cpp
 ROBOT_MODEL ?= waffle
-BUILD_JOBS ?= 8
-PARALLEL_WORKERS ?= 8
+BUILD_JOBS ?= 2
+PARALLEL_WORKERS ?= 2
 UDEV_RULES_DIR ?= ../config/udev
 PACKAGE ?=
 FLASH_FIRMWARE ?= 0
@@ -18,6 +18,8 @@ ZEPHYR_VENV ?= $(HOME)/.venvs/zephyr-4.4
 ZEPHYR_SDK_INSTALL_DIR ?= $(HOME)/zephyr-sdk-1.0.1
 MICROROS_TRANSPORT ?= udp
 MICROROS_UDP_PORT ?= 8888
+ENABLE_OAK ?= false
+OAK_CAMERA_MODE ?= rgb
 SSH_TARGET = $(if $(PI_USER),$(PI_USER)@)$(PI)
 ifneq ($(FLASH_FIRMWARE),0)
 ifneq ($(FLASH_FIRMWARE),1)
@@ -29,8 +31,18 @@ ifneq ($(ROBOT_MODEL),waffle)
 $(error ROBOT_MODEL must be burger or waffle)
 endif
 endif
+ifneq ($(ENABLE_OAK),true)
+ifneq ($(ENABLE_OAK),false)
+$(error ENABLE_OAK must be true or false)
+endif
+endif
+ifneq ($(OAK_CAMERA_MODE),rgb)
+ifneq ($(OAK_CAMERA_MODE),rgbd)
+$(error OAK_CAMERA_MODE must be rgb or rgbd)
+endif
+endif
 
-REMOTE_COMPOSE = IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' docker compose --project-name astro --file '$(REMOTE_DIR)/docker-compose.yml'
+REMOTE_COMPOSE = IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' ENABLE_OAK='$(ENABLE_OAK)' OAK_CAMERA_MODE='$(OAK_CAMERA_MODE)' docker compose --project-name astro --file '$(REMOTE_DIR)/docker-compose.yml'
 
 .PHONY: setup-buildx build ship deploy logs shell stop start restart check-pi overlay-init overlay-deploy overlay-reset
 
@@ -61,12 +73,13 @@ ifeq ($(FLASH_FIRMWARE),1)
 		ROS_DOMAIN_ID="$(ROS_DOMAIN_ID)" RMW_IMPLEMENTATION="$(RMW_IMPLEMENTATION)" ROBOT_MODEL="$(ROBOT_MODEL)" \
 		BUILD_JOBS="$(BUILD_JOBS)" PARALLEL_WORKERS="$(PARALLEL_WORKERS)" \
 		MICROROS_UDP_PORT="$(MICROROS_UDP_PORT)" FIRMWARE_DEVICE="$(FIRMWARE_DEVICE)" \
+		ENABLE_OAK="$(ENABLE_OAK)" OAK_CAMERA_MODE="$(OAK_CAMERA_MODE)" \
 		bash scripts/deploy-firmware.sh
 else
 	$(MAKE) build IMAGE="$(IMAGE)" BUILD_JOBS="$(BUILD_JOBS)" PARALLEL_WORKERS="$(PARALLEL_WORKERS)"
 	$(MAKE) ship PI="$(PI)" PI_USER="$(PI_USER)" IMAGE="$(IMAGE)"
 	ssh "$(SSH_TARGET)" "mkdir -p '$(REMOTE_DIR)'"
-	ssh "$(SSH_TARGET)" "IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' flock -n \"\$$HOME/.astro-deploy.lock\" bash -c 'cat > \"\$$1\" && docker compose --project-name astro --file \"\$$1\" up -d' _ '$(REMOTE_DIR)/docker-compose.yml'" < docker-compose.yml
+	ssh "$(SSH_TARGET)" "IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' ENABLE_OAK='$(ENABLE_OAK)' OAK_CAMERA_MODE='$(OAK_CAMERA_MODE)' flock -n \"\$$HOME/.astro-deploy.lock\" bash -c 'cat > \"\$$1\" && docker compose --project-name astro --file \"\$$1\" up -d' _ '$(REMOTE_DIR)/docker-compose.yml'" < docker-compose.yml
 endif
 
 logs: check-pi
@@ -88,5 +101,6 @@ overlay-init overlay-deploy overlay-reset: check-pi
 	PI="$(PI)" PI_USER="$(PI_USER)" IMAGE="$(IMAGE)" REMOTE_DIR="$(REMOTE_DIR)" \
 		ROS_DOMAIN_ID="$(ROS_DOMAIN_ID)" RMW_IMPLEMENTATION="$(RMW_IMPLEMENTATION)" ROBOT_MODEL="$(ROBOT_MODEL)" \
 		MICROROS_TRANSPORT="$(MICROROS_TRANSPORT)" MICROROS_UDP_PORT="$(MICROROS_UDP_PORT)" \
+		ENABLE_OAK="$(ENABLE_OAK)" OAK_CAMERA_MODE="$(OAK_CAMERA_MODE)" \
 		BUILD_JOBS="$(BUILD_JOBS)" PARALLEL_WORKERS="$(PARALLEL_WORKERS)" \
 		PACKAGE="$(PACKAGE)" bash scripts/overlay.sh "$@"

@@ -248,6 +248,40 @@ class PiMicroRosTest(unittest.TestCase):
                 self.assertIn(f"MICROROS_TRANSPORT='{transport}'", command.stdout)
                 self.assertIn(f"MICROROS_UDP_PORT='{port}'", command.stdout)
 
+    @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
+    def test_oak_deployment_defaults_and_modes(self):
+        if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+            self.skipTest("Docker Compose plugin required")
+        env = os.environ.copy()
+        env.pop("ENABLE_OAK", None)
+        env.pop("OAK_CAMERA_MODE", None)
+        for overrides, enabled, mode in (
+            ({}, "false", "rgb"),
+            ({"ENABLE_OAK": "true", "OAK_CAMERA_MODE": "rgb"}, "true", "rgb"),
+            ({"ENABLE_OAK": "true", "OAK_CAMERA_MODE": "rgbd"}, "true", "rgbd"),
+        ):
+            with self.subTest(enabled=enabled, mode=mode):
+                settings = {**env, **overrides}
+                config = subprocess.run(
+                    ["docker", "compose", "-f", str(ROS2 / "docker-compose.yml"), "config"],
+                    env=settings, capture_output=True, text=True, check=True,
+                )
+                command = yaml.safe_load(config.stdout)["services"]["ros"]["command"]
+                self.assertIn(f"enable_oak:={enabled}", command)
+                self.assertIn(f"oak_camera_mode:={mode}", command)
+                dry_run = subprocess.run(
+                    ["make", "-C", str(ROS2), "-n", "deploy", "PI=pi.local"],
+                    env=settings, capture_output=True, text=True, check=True,
+                )
+                self.assertIn(f"ENABLE_OAK='{enabled}'", dry_run.stdout)
+                self.assertIn(f"OAK_CAMERA_MODE='{mode}'", dry_run.stdout)
+        for setting in ("ENABLE_OAK=maybe", "OAK_CAMERA_MODE=bad"):
+            result = subprocess.run(
+                ["make", "-C", str(ROS2), "-n", "deploy", "PI=pi.local", setting],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,7 +37,7 @@ jobs:
           test "$(docker image inspect astro:humble-arm64 --format '{{.Os}}/{{.Architecture}}')" = linux/arm64
           docker run --rm --platform linux/arm64 astro:humble-arm64 bash -c '
             set -e
-            for package in robot_bringup astro_dynamixel_odometry sllidar_ros2 realsense2_camera micro_ros_agent astro_depthai_test rmw_cyclonedds_cpp rmw_fastrtps_cpp; do
+            for package in robot_bringup astro_dynamixel_odometry sllidar_ros2 realsense2_camera micro_ros_agent astro_oak_d_lite rmw_cyclonedds_cpp rmw_fastrtps_cpp; do
               ros2 pkg prefix "$package"
             done
             ros2 launch robot_bringup robot_base.launch.py --show-args

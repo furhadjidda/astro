@@ -4,6 +4,7 @@ set -euo pipefail
 : "${PI:?Set PI}" "${IMAGE:?Set IMAGE}" "${REMOTE_DIR:?Set REMOTE_DIR}"
 : "${ROS_DOMAIN_ID:?Set ROS_DOMAIN_ID}" "${RMW_IMPLEMENTATION:?Set RMW_IMPLEMENTATION}" "${ROBOT_MODEL:?Set ROBOT_MODEL}"
 : "${MICROROS_UDP_PORT:?Set MICROROS_UDP_PORT}" "${FIRMWARE_DEVICE:?Set FIRMWARE_DEVICE}"
+: "${ENABLE_OAK:?Set ENABLE_OAK}" "${OAK_CAMERA_MODE:?Set OAK_CAMERA_MODE}"
 
 [[ "$ROS_DOMAIN_ID" == 10 ]] || { echo "RAK firmware uses ROS domain 10." >&2; exit 1; }
 [[ "$PI" =~ ^[a-zA-Z0-9._@:-]+$ && "$PI_USER" =~ ^[a-zA-Z0-9._-]*$ &&
@@ -13,6 +14,8 @@ set -euo pipefail
 case "$REMOTE_DIR" in
     /*|*..*) echo "REMOTE_DIR must be a simple path relative to the SSH home directory." >&2; exit 1 ;;
 esac
+[[ "$ENABLE_OAK" == true || "$ENABLE_OAK" == false ]] || { echo "ENABLE_OAK must be true or false." >&2; exit 1; }
+[[ "$OAK_CAMERA_MODE" == rgb || "$OAK_CAMERA_MODE" == rgbd ]] || { echo "OAK_CAMERA_MODE must be rgb or rgbd." >&2; exit 1; }
 
 build_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 flasher_image="astro-firmware-flasher:$build_id"
@@ -25,5 +28,5 @@ docker tag "$IMAGE" "$release_image"
 docker save "$release_image" "$flasher_image" | gzip | ssh "$target" "bash -o pipefail -c 'gzip -dc | docker load'"
 ssh "$target" "mkdir -p '$REMOTE_DIR' && cat > '$REMOTE_DIR/docker-compose.$build_id.yml'" < docker-compose.yml
 ssh "$target" bash -s -- "$REMOTE_DIR" "$release_image" "$flasher_image" "$build_id" \
-    "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$ROBOT_MODEL" "$MICROROS_UDP_PORT" "$FIRMWARE_DEVICE" \
+    "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$ROBOT_MODEL" "$MICROROS_UDP_PORT" "$FIRMWARE_DEVICE" "$ENABLE_OAK" "$OAK_CAMERA_MODE" \
     < scripts/flash-on-pi.sh

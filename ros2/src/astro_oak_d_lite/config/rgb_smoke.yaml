@@ -1,0 +1,14 @@
+/**:
+  ros__parameters:
+    pipeline_gen:
+      i_nn_type: none
+      i_pipeline_type: RGB
+      i_enable_rgbd: false
+      i_enable_imu: false
+
+    rgb:
+      i_publish_topic: true
+      i_fps: 10.0
+      i_width: 640
+      i_height: 400
+      i_synced: false
