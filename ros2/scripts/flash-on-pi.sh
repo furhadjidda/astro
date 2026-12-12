@@ -34,6 +34,7 @@ failed() {
     status=$?
     echo "Firmware deployment failed. The robot service is stopped; inspect logs and recover before retrying." >&2
     if [[ -f "$compose_file" ]]; then
+        "${compose[@]}" logs --no-color --tail=100 ros >&2 || echo "Could not retrieve robot service logs." >&2
         "${compose[@]}" stop ros || echo "Could not stop the robot service; stop it manually." >&2
     fi
     return "$status"
@@ -56,7 +57,7 @@ docker exec "$container" bash -c '
     set -e
     source /opt/ros/humble/setup.bash
     source /ws/install/setup.bash
-    timeout 100 python3 /usr/local/lib/astro/check_firmware_health.py "$1"
+    timeout 200 python3 /usr/local/lib/astro/check_firmware_health.py "$1"
 ' _ "$build_id"
 docker update --restart unless-stopped "$container" >/dev/null
 rm "$validation_override"

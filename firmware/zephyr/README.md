@@ -125,8 +125,9 @@ Micro-ROS clones and generated files live in `micro_ros/` inside each applicatio
 build directory, not in the module source tree. Pristine builds remove that
 directory and therefore clone the dependencies again. `just clean-zephyr-microros`
 removes these files for the standard sysbuild directories without touching the
-module sources. `libraries/micro_ros/revisions.lock` pins the cloned repositories;
-update and test those revisions together when upgrading micro-ROS.
+module sources. Dependencies use the branches specified in
+`libraries/micro_ros/libmicroros.mk`, so pristine builds may pick up upstream
+changes and are not reproducible across builds.
 
 The micro-ROS colcon builds clear inherited ROS, CMake, Python, library, and
 pkg-config search paths, and remove ROS prefix bin directories from `PATH`,

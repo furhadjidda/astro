@@ -13,4 +13,4 @@ services:
     volumes:
       - /dev:/dev
       - /run/udev:/run/udev:ro
-    command: ["ros2", "launch", "robot_bringup", "robot_base.launch.py", "enable_realsense:=false", "lidar_model:=${LIDAR_MODEL:-c1}", "microros_transport:=${MICROROS_TRANSPORT:-serial}", "microros_udp_port:=${MICROROS_UDP_PORT:-8888}"]
+    command: ["ros2", "launch", "robot_bringup", "robot_base.launch.py", "enable_realsense:=false", "lidar_model:=${LIDAR_MODEL:-c1}", "microros_transport:=${MICROROS_TRANSPORT:-udp}", "microros_udp_port:=${MICROROS_UDP_PORT:-8888}"]

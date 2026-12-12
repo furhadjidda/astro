@@ -13,7 +13,23 @@ mkdir -p "$scratch/bin" "$build/micro_ros_src"
 cat > "$scratch/bin/git" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$1" == clone ]]; then mkdir -p "$5"; fi
+if [[ "$1" == clone && "$2" == -b ]]; then
+    mkdir -p "$5"
+    case "$5" in
+        src/ros2_tracing) mkdir -p "$5/test_tracetools";;
+        src/rosidl) mkdir -p "$5/rosidl_typesupport_introspection_cpp";;
+        src/rclc) mkdir -p "$5/rclc_examples";;
+        src/common_interfaces) mkdir -p "$5/actionlib_msgs" "$5/std_srvs";;
+        src/rcl) mkdir -p "$5/rcl_yaml_param_parser";;
+        src/rcl_logging) mkdir -p "$5/rcl_logging_spdlog";;
+        src/rcl_interfaces) mkdir -p "$5/test_msgs";;
+    esac
+elif [[ "$1" == -C && "$3" == apply ]]; then
+    :
+else
+    echo "Unexpected git command: $*" >&2
+    exit 1
+fi
 EOF
 cat > "$scratch/bin/colcon" <<'EOF'
 #!/usr/bin/env bash
@@ -53,7 +69,8 @@ export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 
 make -f "$module/libmicroros.mk" COMPONENT_PATH="$module" BUILD_DIR="$build" \
     "$build/micro_ros_dev/install"
-touch "$build/micro_ros_src/.sources-ready"
+make -f "$module/libmicroros.mk" COMPONENT_PATH="$module" BUILD_DIR="$build" \
+    "$build/micro_ros_src/.sources-ready"
 make -f "$module/libmicroros.mk" COMPONENT_PATH="$module" BUILD_DIR="$build" \
     -o configure_colcon_meta -o configure_toolchain -o "$build/micro_ros_dev/install" \
     -o "$build/micro_ros_src/.sources-ready" "$build/micro_ros_src/install"

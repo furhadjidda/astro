@@ -130,9 +130,9 @@ ls -l /dev/dynamixel /dev/dynamixel_u2d2 /dev/rplidar
 ```
 
 Reconnect devices if needed. The container sees these host-created symlinks
-through `/dev`; no per-device Docker mounts are required. The micro-ROS serial
-device defaults to `/dev/ttyACM0`; TODO(confirm): set a stable path and pass
-`microros_dev:=...` in the Compose command if that is not correct.
+through `/dev`; no per-device Docker mounts are required. When using serial
+micro-ROS, the device defaults to `/dev/ttyACM0`; TODO(confirm): set a stable
+path and pass `microros_dev:=...` in the Compose command if that is not correct.
 
 ## Build and deploy
 
@@ -148,7 +148,11 @@ make shell PI=pi.local PI_USER=ubuntu
 
 `PI` can instead be `user@host` with `PI_USER=`. Override `IMAGE`,
 `REMOTE_DIR`, `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `BUILD_JOBS`, and
-`PARALLEL_WORKERS` as make variables when needed. Use the same `IMAGE` and
+`PARALLEL_WORKERS` as make variables when needed. The container starts a
+micro-ROS UDP agent on port 8888 by default; configure firmware to connect to
+the Pi's IP address and port, and ensure no other agent on the Pi uses it.
+Use `MICROROS_UDP_PORT` to change the port or `MICROROS_TRANSPORT=serial`
+for a serial agent, including on overlay commands. Use the same `IMAGE` and
 `REMOTE_DIR` for later `logs` and `shell` commands. Defaults are domain 10 and
 Cyclone DDS; the micro-ROS agent continues to use Fast DDS. The deploy target
 builds on the desktop, streams a compressed image

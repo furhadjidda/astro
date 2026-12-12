@@ -83,13 +83,6 @@ $(BUILD_DIR)/micro_ros_dev/install:
 	git clone -b humble https://github.com/ament/googletest src/googletest; \
 	git clone -b humble https://github.com/ros2/ament_cmake_ros src/ament_cmake_ros; \
 	git clone -b humble https://github.com/ament/ament_index src/ament_index; \
-	cd ..; \
-	while read -r repo revision; do \
-		case "$$repo" in micro_ros_dev/*) \
-			git -C "micro_ros_dev/src/$${repo#micro_ros_dev/}" checkout --detach "$$revision";; \
-		esac; \
-	done < $(COMPONENT_PATH)/revisions.lock; \
-	cd micro_ros_dev; \
 	colcon build --cmake-args -DBUILD_TESTING=OFF;
 
 $(BUILD_DIR)/micro_ros_src/.sources-ready:
@@ -115,13 +108,6 @@ $(BUILD_DIR)/micro_ros_src/.sources-ready:
 	git clone -b humble https://github.com/ros2/rcl_logging src/rcl_logging; \
 	git clone -b humble https://github.com/ros2/ros2_tracing src/ros2_tracing; \
 	git clone -b humble https://github.com/micro-ROS/micro_ros_utilities src/micro_ros_utilities; \
-	cd ..; \
-	while read -r repo revision; do \
-		case "$$repo" in micro_ros_src/*) \
-			git -C "micro_ros_src/src/$${repo#micro_ros_src/}" checkout --detach "$$revision";; \
-		esac; \
-	done < $(COMPONENT_PATH)/revisions.lock; \
-	cd micro_ros_src; \
 	git -C src/rcutils apply $(COMPONENT_PATH)/patches/rcutils-zephyr-isatty.patch; \
 	touch src/ros2_tracing/test_tracetools/COLCON_IGNORE; \
     touch src/rosidl/rosidl_typesupport_introspection_cpp/COLCON_IGNORE; \

@@ -2,6 +2,8 @@ import importlib.util
 import math
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import types
 import unittest
@@ -171,6 +173,27 @@ class RobotModelTest(unittest.TestCase):
                                 "custom",
                             )
 
+    def test_bringup_selects_the_configured_microros_agent(self):
+        with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", return_value=True):
+            description = self.load_launch(DESCRIPTION_LAUNCHES[0]).generate_launch_description()
+        agents = {
+            action.kwargs["name"]: action for action in description.actions
+            if action.kwargs.get("name") in ("micro_ros_agent_udp", "micro_ros_agent_serial")
+        }
+        udp = agents["micro_ros_agent_udp"]
+        self.assertEqual(udp.kwargs["arguments"][:2], ["udp4", "--port"])
+        self.assertEqual(udp.kwargs["arguments"][2].perform({"microros_udp_port": "8888"}), "8888")
+        self.assertEqual(udp.kwargs["output"], "screen")
+        for enabled, transport, selected in (
+            ("true", "udp", "micro_ros_agent_udp"),
+            ("true", "serial", "micro_ros_agent_serial"),
+            ("false", "udp", None),
+        ):
+            settings = {"enable_microros": enabled, "microros_transport": transport}
+            for name, agent in agents.items():
+                expression = agent.kwargs["condition"].args[0]
+                self.assertEqual(expression.perform(settings) == "True", name == selected)
+
     def test_invalid_model_is_rejected(self):
         paths = (*DESCRIPTION_LAUNCHES, NAVIGATION / "launch/navigation2.launch.py")
         for path in paths:
@@ -194,6 +217,36 @@ class RobotModelTest(unittest.TestCase):
         global_radius = params["global_costmap"]["global_costmap"]["ros__parameters"]["robot_radius"]
         self.assertEqual(local, global_radius)
         self.assertGreaterEqual(local, math.hypot(0.138 / 2 + 0.032, 0.178 / 2))
+
+
+class PiMicroRosTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
+    def test_deployment_defaults_and_serial_override(self):
+        if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+            self.skipTest("Docker Compose plugin required")
+        env = os.environ.copy()
+        env.pop("MICROROS_TRANSPORT", None)
+        env.pop("MICROROS_UDP_PORT", None)
+        for overrides, transport, port in (
+            ({}, "udp", "8888"),
+            ({"MICROROS_TRANSPORT": "serial", "MICROROS_UDP_PORT": "9999"}, "serial", "9999"),
+        ):
+            with self.subTest(transport=transport):
+                settings = {**env, **overrides}
+                config = subprocess.run(
+                    ["docker", "compose", "-f", str(ROS2 / "docker-compose.yml"), "config"],
+                    env=settings, capture_output=True, text=True, check=True,
+                )
+                service = yaml.safe_load(config.stdout)["services"]["ros"]
+                self.assertEqual(service["network_mode"], "host")
+                self.assertIn(f"microros_transport:={transport}", service["command"])
+                self.assertIn(f"microros_udp_port:={port}", service["command"])
+                command = subprocess.run(
+                    ["make", "-C", str(ROS2), "-n", "logs", "PI=pi.local"],
+                    env=settings, capture_output=True, text=True, check=True,
+                )
+                self.assertIn(f"MICROROS_TRANSPORT='{transport}'", command.stdout)
+                self.assertIn(f"MICROROS_UDP_PORT='{port}'", command.stdout)
 
 
 if __name__ == "__main__":

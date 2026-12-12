@@ -150,34 +150,52 @@ class FirmwareBundleTests(unittest.TestCase):
 
 
 class FirmwareHealthTests(unittest.TestCase):
-    def test_only_matching_build_id_is_accepted(self):
+    def setUp(self):
         node = MagicMock()
         ros = types.ModuleType("rclpy")
         ros.init = MagicMock()
-        ros.shutdown = MagicMock()
+        ros.try_shutdown = MagicMock()
         ros.spin_once = MagicMock()
+        executors = types.ModuleType("rclpy.executors")
+        executors.ExternalShutdownException = type("ExternalShutdownException", (Exception,), {})
         node_module = types.ModuleType("rclpy.node")
         node_module.Node = MagicMock(return_value=node)
         messages = types.ModuleType("std_msgs.msg")
         messages.String = type("String", (), {})
         std_msgs = types.ModuleType("std_msgs")
         std_msgs.msg = messages
-        modules = {"rclpy": ros, "rclpy.node": node_module, "std_msgs": std_msgs, "std_msgs.msg": messages}
-        with patch.dict(sys.modules, modules):
-            health = load("firmware_health", ROOT / "firmware-flasher" / "check_health.py")
-            with patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
-                 patch.object(health.time, "monotonic", side_effect=[0, 0, 0, 91]):
-                ros.spin_once.side_effect = lambda *args, **kwargs: node.create_subscription.call_args.args[2](
+        modules = {"rclpy": ros, "rclpy.node": node_module, "rclpy.executors": executors,
+                   "std_msgs": std_msgs, "std_msgs.msg": messages}
+        self.module_patch = patch.dict(sys.modules, modules)
+        self.module_patch.start()
+        self.addCleanup(self.module_patch.stop)
+        self.health = load("firmware_health", ROOT / "firmware-flasher" / "check_health.py")
+        self.node = node
+        self.ros = ros
+        self.interrupted = executors.ExternalShutdownException
+
+    def test_only_matching_build_id_is_accepted(self):
+        with patch.object(sys, "argv", ["check_health.py", BUILD_ID]):
+            with patch.object(self.health.time, "monotonic", side_effect=[0, 0, 0, 181]):
+                self.ros.spin_once.side_effect = lambda *args, **kwargs: self.node.create_subscription.call_args.args[2](
                     types.SimpleNamespace(data="wrong")
                 )
-                self.assertEqual(health.main(), 1)
-            node.reset_mock()
-            with patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
-                 patch.object(health.time, "monotonic", side_effect=[0, 0, 0]):
-                ros.spin_once.side_effect = lambda *args, **kwargs: node.create_subscription.call_args.args[2](
+                self.assertEqual(self.health.main(), 1)
+            self.node.reset_mock()
+            with patch.object(self.health.time, "monotonic", side_effect=[0, 0, 0]):
+                self.ros.spin_once.side_effect = lambda *args, **kwargs: self.node.create_subscription.call_args.args[2](
                     types.SimpleNamespace(data=BUILD_ID)
                 )
-                self.assertEqual(health.main(), 0)
+                self.assertEqual(self.health.main(), 0)
+
+    def test_external_shutdown_reports_failure_and_cleans_up(self):
+        self.ros.spin_once.side_effect = self.interrupted()
+        with patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
+             patch("sys.stderr") as stderr:
+            self.assertEqual(self.health.main(), 1)
+        self.assertIn("interrupted", stderr.write.call_args_list[0].args[0])
+        self.node.destroy_node.assert_called_once()
+        self.ros.try_shutdown.assert_called_once()
 
 
 if __name__ == "__main__":
