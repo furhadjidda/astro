@@ -99,6 +99,61 @@ ros2 node list
 ros2 topic list
 ```
 
+## 2a. Restart the container or a ROS node
+
+The service name is `ros` in the `astro` Compose project. Secure or lift the
+wheels before starting or restarting it.
+
+From the **desktop**:
+
+```bash
+make stop PI=pi.local PI_USER=pi
+make start PI=pi.local PI_USER=pi
+make restart PI=pi.local PI_USER=pi
+make logs PI=pi.local PI_USER=pi
+```
+
+From the **Pi host**:
+
+```bash
+cd ~/astro-robot
+docker compose -p astro -f docker-compose.yml ps -a
+docker compose -p astro -f docker-compose.yml logs --tail=200 ros
+docker compose -p astro -f docker-compose.yml stop ros
+docker compose -p astro -f docker-compose.yml start ros
+docker compose -p astro -f docker-compose.yml restart ros
+docker compose -p astro -f docker-compose.yml exec ros bash
+```
+
+To kill and restart one process inside the container:
+
+```bash
+make shell PI=pi.local PI_USER=pi
+```
+
+Inside the container:
+
+```bash
+source /opt/ros/humble/setup.bash
+source /ws/install/setup.bash
+ros2 node list
+ps -eo pid,ppid,stat,cmd | grep -E '[m]icro_ros_agent|[s]llidar_node|[a]stro_ros_odometry'
+kill <PID>
+ros2 node list
+```
+
+Killing a node process does not make the container relaunch that node. For a
+deterministic recovery, leave the shell and restart the complete container:
+
+```bash
+exit
+make restart PI=pi.local PI_USER=pi
+```
+
+An intentionally stopped or crashed node can be started separately only when
+you use the matching package executable and launch arguments, and no duplicate
+copy is already running.
+
 The defaults are domain `10` and `rmw_cyclonedds_cpp`. Check logs if an expected
 node is missing; a package being installed does not prove its node started.
 If another machine cannot see topics, verify matching domain and middleware
