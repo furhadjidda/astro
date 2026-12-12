@@ -15,17 +15,29 @@ Astro is a differential-drive robot built on the TurtleBot3 platform, powered by
 
 ## Documentation
 
+Choose a part of the guide:
+
+| Part | Goal | Start here |
+|---|---|---|
+| **1. Get running** | Clone, configure Burger or Waffle, build and flash firmware, deploy Docker, launch, and troubleshoot | [Getting Started](01-getting-started.md) |
+| **2. Understand the system** | Learn compute boundaries, ROS graph, transports, middleware, TF, timing, and configuration | [System Design](02-system-design.md) |
+| **3. Work with nodes** | Change or debug a ROS 2 package or firmware application | [Node Reference](03-node-reference.md) |
+
+### Detailed references
+
 | Document | Description |
-|----------|-------------|
-| [Build, Flash, and Use](build-flash-use.md) | Canonical setup, build, flash, deployment, launch, and cleanup instructions |
-| [Repository Tools](tools.md) | Purpose, usage, dependencies, and caveats for every repository utility |
+|---|---|
+| [Robot Cheat Sheet](robot-cheat-sheet.md) | Fast colored command reference for host, Pi, Docker, firmware, and ROS 2 |
+| [Build, Flash, and Use](build-flash-use.md) | Canonical setup, build, flash, deployment, launch, and cleanup commands |
+| [Pi 4 Setup](../ros2/docs/PI_SETUP.md) | Host setup, persistent devices, Docker, and ARM64 deployment |
+| [Deployment Troubleshooting](../ros2/docs/TROUBLESHOOTING.md) | Docker, ROS, micro-ROS, devices, and diagnostics |
 | [Architecture](architecture.md) | System diagram, data flow, TF tree, and build targets |
-| [micro-ROS Node Deep Dive](microros-node-deep-dive.md) | app_microros_node component/deployment/class/sequence/activity diagrams + Wi-Fi and synchronization notes |
-| [Diagram Authoring Guide](DIAGRAMS.md) | How PlantUML diagrams are authored, encoded, and embedded |
-| [ROS 2 Packages](ros2-packages.md) | All ROS 2 nodes, launch instructions, and cross-compile guide |
-| [Pico Firmware](pico-firmware.md) | Pico node descriptions, build commands, and driver library docs |
-| [Zephyr Firmware](zephyr-firmware.md) | Zephyr app builds, supported boards, and debugging |
-| [Hardware Setup](hardware-setup.md) | udev rules, device symlinks, VNC access, and useful commands |
+| [micro-ROS Node Deep Dive](microros-node-deep-dive.md) | micro-ROS implementation diagrams and Wi-Fi synchronization |
+| [ROS 2 Packages](ros2-packages.md) | ROS 2 package catalog and launch arguments |
+| [Pico Firmware](pico-firmware.md) | Pico applications, drivers, builds, and flashing |
+| [Zephyr Firmware](zephyr-firmware.md) | Zephyr applications, boards, builds, and debugging |
+| [Hardware Setup](hardware-setup.md) | udev rules, device symlinks, RViz, and hardware commands |
+| [Repository Tools](tools.md) | Repository utilities and dependencies |
 
 ## System Overview
 
@@ -50,35 +62,61 @@ Astro is a differential-drive robot built on the TurtleBot3 platform, powered by
 
 ## Getting Started
 
-### 1. Clone and initialize
+### Development host
+
+Clone and initialize:
+
 ```bash
 git clone git@github.com:furhadjidda/astro.git
 cd astro
 git submodule update --init --recursive
 ```
 
-### 2. Build ROS 2 packages
+Create the ignored Zephyr network configuration before building firmware:
+
+```bash
+cp firmware/zephyr/app_microros_node/local.conf.example \
+  firmware/zephyr/app_microros_node/local.conf
+```
+
+Edit `firmware/zephyr/app_microros_node/local.conf` with the Pi IP address,
+Wi-Fi SSID/password, and UDP port `8888`. Verify hardware-specific USB serial
+numbers in `config/udev/99-custom.rules` and
+`config/udev/99-rak-esp32s3.rules` before installing udev rules.
+
+Build and test ROS 2:
+
 ```bash
 source /opt/ros/humble/setup.bash
 just ros2-deps
 just ros2
 source ros2/install/setup.bash
+colcon test --event-handlers console_direct+
+colcon test-result --verbose
 ```
 
-### 3. Build Pico firmware
+Build the primary Zephyr firmware:
+
 ```bash
-just pico pico2_w
+just zephyr-init
+just zephyr app_microros_node rak
 ```
 
-### 4. Launch the robot
+Do not run the robot bringup launch on the host unless the host is directly
+connected to the robot's devices and micro-ROS transport.
+
+### Robot deployment
+
+Run deployment from `ros2/` on the development host:
+
 ```bash
-ros2 launch robot_bringup robot_base.launch.py \
-    enable_lidar:=true \
-    enable_microros:=true \
-    microros_dev:=/dev/pimoroni_pico_2W
+make setup-buildx
+make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle
 ```
 
-See [Build, Flash, and Use](build-flash-use.md) for Zephyr firmware, flashing, deployment, and cleanup. See [ROS 2 Packages](ros2-packages.md) for all launch arguments and additional launch files.
+Use `ROBOT_MODEL=burger` for the Burger. The Pi container starts
+`robot_base.launch.py` automatically. Flash Zephyr firmware separately with
+`just zephyr-microros-rak`.
 
 ## Acknowledgments
 

@@ -1,46 +1,248 @@
 # Build, Flash, and Use Astro
 
-This guide uses the root [`justfile`](../justfile) as the canonical command interface. Run every `just` command from the repository root.
+There are two environments. Build and test on the development host, then flash
+firmware and deploy ROS 2 for the robot.
 
-## Prerequisites
+```mermaid
+flowchart TD
+    HOST[Development host]
+    ROSIMG[Build ARM64 ROS 2 image]
+    PI[Raspberry Pi]
+    ROS[ROS 2 Docker container]
+    BOARD[Zephyr or Pico board]
 
-1. Clone the repository and initialize all firmware dependencies:
-   ```bash
-   git clone git@github.com:furhadjidda/astro.git
-   cd astro
-   git submodule update --init --recursive
-   ```
-2. Install [just](https://github.com/casey/just#installation), CMake, and the toolchain required by the target you intend to build.
-3. For ROS 2, install ROS 2 Humble and source `/opt/ros/humble/setup.bash`.
-4. For Zephyr, install the Zephyr SDK and `west` as described in the [Zephyr Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html).
+    HOST --> ROSIMG
+    ROSIMG -->|Upload image over SSH| PI
+    PI --> ROS
 
-List every supported build and cleanup recipe with:
-
-```bash
-just
+    ZEP[Optional: build Zephyr firmware image]
+    HOST --> ZEP
+    ZEP -->|Integrated deployment only: upload flasher image| PI
+    PI -->|Flash through Pi USB| BOARD
+    BOARD -->|micro-ROS| ROS
 ```
 
-## Pico Firmware
+The diagrams show two deployment options. Native builds and tests happen on
+the development host. Normal `make deploy` builds and uploads only the ARM64
+ROS image, then starts Docker on the Pi.
 
-Build for a Pico W (RP2040) or Pico 2 W (RP2350):
+`make deploy ... FLASH_FIRMWARE=1` is the integrated Zephyr path:
+
+1. Build the ARM64 ROS image on the host.
+2. Build and package the Zephyr firmware and flasher image on the host.
+3. Transfer both images to the Pi.
+4. Stop the existing ROS container.
+5. Flash the board through the Pi USB connection.
+6. Start ROS again and verify the firmware build ID over micro-ROS.
+
+Before the first firmware build, create the ignored local Zephyr
+configuration:
+
+```bash
+cp firmware/zephyr/app_microros_node/local.conf.example \
+  firmware/zephyr/app_microros_node/local.conf
+```
+
+Set the Pi IPv4 address reachable by the board, UDP port `8888`, Wi-Fi SSID,
+and Wi-Fi password in `firmware/zephyr/app_microros_node/local.conf`:
+
+```ini
+CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
+CONFIG_MICROROS_AGENT_PORT="8888"
+CONFIG_MICROROS_WIFI_SSID="<WIFI_SSID>"
+CONFIG_MICROROS_WIFI_PASSWORD="<WIFI_PASSWORD>"
+```
+
+Verify the file is git-ignored:
+
+```bash
+git check-ignore -v firmware/zephyr/app_microros_node/local.conf
+```
+
+Run repository commands from the repository root unless stated otherwise.
+
+## Development host: build and test
+
+### Zephyr firmware (primary)
+
+```bash
+just zephyr-init
+just zephyr app_microros_node rak
+just zephyr app_sensor_node feather
+just zephyr-examples rak
+```
+
+| Board alias | Target |
+|---|---|
+| `rak` | RAK3112 ESP32-S3 |
+| `feather` | Adafruit Feather ESP32-S3 |
+
+Configure the Pi's reachable IP before building UDP firmware:
+
+```ini
+# firmware/zephyr/app_microros_node/local.conf
+CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
+CONFIG_MICROROS_AGENT_PORT="8888"
+```
+
+### Pico firmware (alternative)
 
 ```bash
 just pico pico_w
 just pico pico2_w
-```
-
-Build both targets or run the host unit tests:
-
-```bash
 just pico-all
 just pico-test
 ```
 
-### Flash a Pico
+### ROS 2 workspace
 
-For a fresh or non-running Pico, hold **BOOTSEL** while connecting USB, then copy the required `.uf2` file from the relevant build directory to the mounted Pico volume.
+```bash
+source /opt/ros/humble/setup.bash
+just ros2-deps
+just ros2
+source ros2/install/setup.bash
+colcon test --event-handlers console_direct+
+colcon test-result --verbose
+```
 
-For a running micro-ROS Pico, source the ROS 2 and workspace environments, then use the interactive uploader:
+This is a native host build. The full robot bringup depends on USB devices and
+micro-ROS transport, so it should not be used as a desktop smoke test unless
+the desktop is directly attached to those devices.
+
+Hardware-independent package launches can be tested on the host. Test a
+package with the corresponding sensor/camera launch only while that hardware
+is attached.
+
+## Robot: flash and deploy
+
+### 1. Prepare the Pi
+
+The Pi needs a 64-bit OS, Docker, Compose, SSH, and udev rules. Complete
+[Pi 4 Setup](../ros2/docs/PI_SETUP.md). Secure or lift the wheels before
+deploying or restarting the robot.
+
+### 2. Flash Zephyr firmware
+
+Normal USB workflow from the development host:
+
+```bash
+just zephyr-microros-rak
+```
+
+Override the device path when needed:
+
+```bash
+just zephyr-microros-rak /dev/ttyUSB0
+```
+
+For another completed Zephyr build:
+
+```bash
+cd firmware/zephyr
+west flash --esp-device /dev/<device-symlink> --build-dir build/<app>
+```
+
+### 3. Deploy ROS 2 from the development host
+
+```bash
+cd ros2
+make setup-buildx
+make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle
+```
+
+Use `ROBOT_MODEL=burger` for the DC-motor robot. The ARM64 image is built on
+the host and transferred over SSH. The Pi does not compile the workspace.
+
+To build Zephyr and flash through the Pi USB port:
+
+```bash
+make deploy PI=pi.local PI_USER=ubuntu FLASH_FIRMWARE=1
+```
+
+### 4. The robot starts automatically
+
+The Docker service starts `robot_base.launch.py` on the Pi. Do not run a
+separate direct robot bringup command on the desktop unless the desktop owns
+the devices and firmware.
+
+Normal container defaults:
+
+| Setting | Default |
+|---|---|
+| Robot model | Waffle |
+| micro-ROS transport | UDP |
+| UDP port | `8888` |
+| LiDAR model | C1 |
+
+## Verify the deployed robot
+
+From the development host:
+
+```bash
+make -C ros2 logs PI=pi.local PI_USER=ubuntu
+make -C ros2 shell PI=pi.local PI_USER=ubuntu
+```
+
+Inside the Pi container:
+
+```bash
+source /opt/ros/humble/setup.bash
+source /ws/install/setup.bash
+ros2 node list
+ros2 topic list
+timeout 15s ros2 topic echo --once --qos-reliability best_effort /odom
+timeout 15s ros2 topic echo --once --qos-reliability best_effort /scan
+```
+
+## Container access and control
+
+### Development host
+
+```bash
+make -C ros2 logs PI=pi.local PI_USER=ubuntu
+make -C ros2 shell PI=pi.local PI_USER=ubuntu
+make -C ros2 stop PI=pi.local PI_USER=ubuntu
+make -C ros2 start PI=pi.local PI_USER=ubuntu
+make -C ros2 restart PI=pi.local PI_USER=ubuntu
+```
+
+### Pi host
+
+```bash
+cd ~/astro-robot
+docker compose -p astro -f docker-compose.yml logs -f ros
+docker compose -p astro -f docker-compose.yml exec ros bash
+docker compose -p astro -f docker-compose.yml stop ros
+docker compose -p astro -f docker-compose.yml start ros
+docker compose -p astro -f docker-compose.yml restart ros
+docker compose -p astro -f docker-compose.yml ps -a
+```
+
+Inside the container:
+
+```bash
+source /opt/ros/humble/setup.bash
+source /ws/install/setup.bash
+ros2 node list
+ps -eo pid,ppid,stat,cmd | grep -E '[m]icro_ros_agent|[s]llidar_node|[a]stro_ros_odometry'
+```
+
+Container logs contain the ROS bringup and node output:
+
+```bash
+docker compose -p astro -f docker-compose.yml logs --tail=200 ros
+```
+
+After `kill <PID>`, restart the container for a complete, predictable
+bringup. The container is not a node supervisor and does not automatically
+replace an arbitrary killed child node.
+
+## Flash Pico firmware
+
+Hold BOOTSEL while connecting the board, then copy the `.uf2` file from
+`firmware/pico/build_<target>/` to the Pico drive.
+
+For a running micro-ROS Pico:
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -48,116 +250,21 @@ source ros2/install/setup.bash
 python3 tools/pico_reboot_and_copy/pico_reboot_and_copy.py firmware/pico/build_pico2_w
 ```
 
-The uploader invokes the Pico's `reboot_to_bootloader` service, waits for its UF2 volume under `/media/$USER`, and presents the available firmware images. It requires `python3-tk` and a Pico firmware that provides that service; BOOTSEL remains the fallback.
+## Troubleshooting
 
-## Zephyr Firmware
+| Symptom | Check |
+|---|---|
+| Zephyr cannot find boards/modules | Run `just zephyr-init`; verify the SDK and `west` environment |
+| Firmware never connects | Pi IP, UDP port, local firmware config, Wi-Fi, and firewall |
+| Pi deployment fails | SSH, Docker, Buildx, disk space, and `aarch64` architecture |
+| `/odom` or `/scan` is missing | Container logs, nodes, topic QoS, firmware, and udev symlinks |
+| Desktop bringup cannot find devices | Deploy and run on the Pi instead |
+| Dynamixel moves unexpectedly | Secure/lift wheels and verify `ROBOT_MODEL` |
 
-Initialize the west workspace once after cloning or after removing it:
+Detailed checks are in
+[Pi Deployment Troubleshooting](../ros2/docs/TROUBLESHOOTING.md).
 
-```bash
-just zephyr-init
-```
-
-Build an application for `rak` (RAK3112) or `feather` (Adafruit Feather ESP32-S3):
-
-```bash
-just zephyr app_sensor_node rak
-just zephyr app_microros_node feather
-just zephyr-examples rak
-```
-
-`just zephyr` supplies the target, board overlay, board configuration, and sysbuild settings. Build all supported application/board pairs only when needed because it is a lengthy operation:
-
-```bash
-just zephyr-all
-```
-
-### Flash an ESP32-S3
-
-The RAK micro-ROS workflow builds and flashes in one step. Its default udev device is `/dev/rak_wireless_esp32s3`; provide a different device as the argument when needed:
-
-```bash
-just zephyr-microros-rak
-just zephyr-microros-rak /dev/ttyUSB0
-```
-
-For any other completed Zephyr build, flash from `firmware/zephyr/` and identify its build directory:
-
-```bash
-cd firmware/zephyr
-west flash --esp-device /dev/<device-symlink> --build-dir build/<app>
-```
-
-Install the repository's udev rules before relying on device symlinks. See [Hardware Setup](hardware-setup.md).
-
-## ROS 2
-
-Import source dependencies and install ROS dependencies once (or when `astro.repos` changes):
-
-```bash
-source /opt/ros/humble/setup.bash
-just ros2-deps
-```
-
-Build the native workspace:
-
-```bash
-just ros2
-source ros2/install/setup.bash
-```
-
-### Build and Deploy for Raspberry Pi 4
-
-Set up ARM64 Docker emulation once on the x86 development host:
-
-```bash
-docker run --privileged --rm tonistiigi/binfmt --install arm64
-```
-
-Run the first cross-build and deploy, an ordinary deploy, or a build without deployment:
-
-```bash
-just ros2-pi4 ubuntu@<pi-ip> --first-run
-just ros2-pi4 ubuntu@<pi-ip>
-just ros2-pi4
-```
-
-Extra arguments are forwarded to the deployment script. For example, force a clean builder image on a build-only run:
-
-```bash
-just ros2-pi4 '' --clean --rebuild-image --first-run
-```
-
-See [ROS 2 Packages](ros2-packages.md) for all deployment options and launch files.
-
-## Run the Robot
-
-On the Pi, source the ROS installation and the workspace that was built or deployed, then launch the required hardware drivers:
-
-```bash
-source /opt/ros/humble/setup.bash
-source ~/astro/ros2_ws/install/setup.bash
-ros2 launch robot_bringup robot_base.launch.py \
-    enable_lidar:=true \
-    enable_microros:=true \
-    enable_realsense:=false \
-    enable_dynamixel:=false \
-    microros_dev:=/dev/pimoroni_pico_2W
-```
-
-Use a udev symlink for `microros_dev` rather than a transient `/dev/ttyACM*` or `/dev/ttyUSB*` path. For UDP firmware, specify `microros_transport:=udp` and use `microros_udp_port:=8888` unless the firmware configuration uses another port.
-
-Common additional workflows:
-
-```bash
-ros2 launch astro_slam astro_slam.launch.py
-ros2 launch astro_navigation2 navigation2.launch.py
-ros2 launch foxglove_bridge foxglove_bridge_launch.xml
-```
-
-## Clean Build Outputs
-
-The cleanup commands prompt before deletion:
+## Clean build outputs
 
 ```bash
 just clean-pico
@@ -167,5 +274,3 @@ just clean-ros2
 just clean-ros2-pi4
 just clean
 ```
-
-Use `just clean-zephyr-all` when changing a Zephyr board or micro-ROS configuration, then rerun `just zephyr-init` if the west workspace itself was removed.

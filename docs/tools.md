@@ -53,6 +53,5 @@ Both transfer clients currently use password authentication and automatically ac
 | Tool | Purpose | Usage |
 |------|---------|-------|
 | Jekyll / GitHub Pages | Renders the site under `docs/`. | `cd docs && bundle install && bundle exec jekyll serve` |
-| `docs/diagrams/encode_puml.py` | Encodes PlantUML sources for embedded diagram URLs. | See [Diagram Authoring Guide](DIAGRAMS.md) |
 
 The documentation site is configured by `docs/_config.yml` and its Ruby dependencies are declared in `docs/Gemfile`.

@@ -32,7 +32,7 @@ endif
 
 REMOTE_COMPOSE = IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' docker compose --project-name astro --file '$(REMOTE_DIR)/docker-compose.yml'
 
-.PHONY: setup-buildx build ship deploy logs shell check-pi overlay-init overlay-deploy overlay-reset
+.PHONY: setup-buildx build ship deploy logs shell stop start restart check-pi overlay-init overlay-deploy overlay-reset
 
 setup-buildx:
 	docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install arm64
@@ -74,6 +74,15 @@ logs: check-pi
 
 shell: check-pi
 	ssh -t "$(SSH_TARGET)" "$(REMOTE_COMPOSE) exec ros bash"
+
+stop: check-pi
+	ssh "$(SSH_TARGET)" "$(REMOTE_COMPOSE) stop ros"
+
+start: check-pi
+	ssh "$(SSH_TARGET)" "$(REMOTE_COMPOSE) start ros"
+
+restart: check-pi
+	ssh "$(SSH_TARGET)" "$(REMOTE_COMPOSE) restart ros"
 
 overlay-init overlay-deploy overlay-reset: check-pi
 	PI="$(PI)" PI_USER="$(PI_USER)" IMAGE="$(IMAGE)" REMOTE_DIR="$(REMOTE_DIR)" \

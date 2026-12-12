@@ -2,7 +2,45 @@
 
 This document gives a complete implementation-level view of the Zephyr micro-ROS node, including architecture, runtime behavior, Wi-Fi bug history, and synchronization design.
 
-## Diagram Set (PlantUML Sources)
+## Diagram set
+
+```mermaid
+flowchart LR
+    WIFI[Wi-Fi bootstrap]
+    NET[IPv4 readiness]
+    MRA[micro-ROS UDP transport]
+    NODE[Zephyr micro-ROS node]
+    EXEC[Executor thread]
+    PUB[Sensor publishers]
+    OLED[OLED layout]
+    SD[SD card logging]
+
+    WIFI --> NET --> MRA
+    MRA --> NODE
+    NODE --> EXEC
+    EXEC --> PUB
+    EXEC --> OLED
+    EXEC --> SD
+```
+
+```mermaid
+sequenceDiagram
+    participant Net as Network callback
+    participant Wifi as Wi-Fi handler
+    participant Node as micro-ROS node
+    participant Exec as Executor thread
+    participant Agent as ROS 2 micro-ROS agent
+
+    Net->>Wifi: IPv4 address ready
+    Wifi->>Node: Transport initialized
+    Node->>Exec: Start executor
+    loop Sensor publish
+        Exec->>Node: Read sensor callbacks
+        Node->>Agent: Publish micro-ROS messages
+    end
+```
+
+Implementation source diagrams are also retained:
 
 1. Component architecture: [docs/diagrams/microros_node_component.puml](diagrams/microros_node_component.puml)
 2. Deployment architecture: [docs/diagrams/microros_node_deployment.puml](diagrams/microros_node_deployment.puml)

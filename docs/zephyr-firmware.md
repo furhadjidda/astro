@@ -23,6 +23,24 @@ Firmware for Zephyr RTOS-based boards (ESP32-S3, RAK Wireless, etc.) running mic
 
 ## Prerequisites
 
+Before the first build, create the private local configuration:
+
+```bash
+cp firmware/zephyr/app_microros_node/local.conf.example \
+  firmware/zephyr/app_microros_node/local.conf
+```
+
+Edit `app_microros_node/local.conf` and set:
+
+```ini
+CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
+CONFIG_MICROROS_AGENT_PORT="8888"
+CONFIG_MICROROS_WIFI_SSID="<WIFI_SSID>"
+CONFIG_MICROROS_WIFI_PASSWORD="<WIFI_PASSWORD>"
+```
+
+This file is git-ignored. Rebuild and reflash after changing it.
+
 Follow the [Zephyr Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html) to set up the toolchain.
 
 Tested versions:
