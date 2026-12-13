@@ -1,0 +1,102 @@
+# Astro Fleet Console
+
+Astro Fleet Console is a local operator interface for building, deploying, and
+observing the Astro robot. It is intentionally bound to `127.0.0.1` by the
+default run command because it does not provide user authentication.
+
+![Deployment console](docs/images/deploy-console.png)
+
+The same console includes a dedicated camera workflow:
+
+![Camera console](docs/images/video-console.png)
+
+## What it provides
+
+- **Build and deploy**: run the repository deployment targets, flash Zephyr
+  firmware over USB, start/stop/restart the robot container, and follow live
+  output.
+- **Progress feedback**: build, upload, flash, and startup output is parsed into
+  a phase, an indeterminate activity indicator, or a percentage when the tool
+  reports one.
+- **ROS 2 inspection**: list nodes and typed topics, inspect topic metadata,
+  measure publish rate, and echo one message.
+- **Deployment profile**: configure the robot host/IP, SSH user, robot model,
+  lidar, transport, ports, ROS domain, OAK-D mode, remote directory, and
+  additional make variables.
+- **Robot health and power**: read CPU load, disk usage, memory, temperature,
+  and uptime; request a reboot or shutdown.
+- **Camera streaming**: start the ROS `web_video_server` MJPEG bridge and view
+  an image topic in the browser.
+- **Firmware configuration**: edit values from
+  `firmware/zephyr/app_microros_node/local.conf.example` and write the ignored
+  `local.conf` at
+  `/projects/github_repos/astro/firmware/zephyr/app_microros_node/local.conf`.
+  Existing files are backed up to `local.conf.bak`.
+
+## Start the console
+
+From the repository root:
+
+```bash
+cd tools/astro_web
+python3 -m pip install -r requirements.txt
+python3 -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+Open <http://127.0.0.1:8000>.
+
+The host needs:
+
+- SSH key authentication to the configured robot (`BatchMode=yes` is used).
+- `make`, `just`, Docker Buildx, and the repository's normal build tools.
+- Passwordless `sudo` for the configured SSH user if reboot/shutdown is
+  required.
+- `web_video_server` in the deployed image for camera streaming.
+
+## Operator workflow
+
+### 1. Configure the target
+
+Open **Deploy**, enter the robot host/IP and SSH user, choose the robot model,
+then review the transport, ports, ROS domain, sensors, and repository paths.
+Select **Also flash Zephyr firmware** when the deployment should include the
+firmware step. Click **Save profile** before running an action.
+
+### 2. Build and deploy
+
+Use **Build & deploy**. The action panel shows the current phase and follows
+the command output. The progress bar is determinate when BuildKit, rsync,
+esptool, or another command emits a percentage; otherwise it animates while
+the current phase is active. **Cancel job** terminates the local command.
+
+### 3. Verify the robot
+
+Open **Robot** and select **Refresh telemetry**. Confirm CPU, memory, disk,
+temperature, and uptime. Use **ROS 2** to refresh the graph and select a topic
+for info, rate, or a one-message echo.
+
+### 4. View video
+
+Open **Video**, reload topics, select an uncompressed `sensor_msgs/Image` topic,
+and choose **Start stream**. The UI starts `web_video_server` in the robot
+container and displays its MJPEG output. Choose **Stop stream** when finished.
+
+### 5. Generate firmware configuration
+
+Open **Firmware**, enter the micro-ROS agent and Wi-Fi values, and choose
+**Write local.conf**. The UI writes the file from the example template and
+reports whether Git ignores it. Rebuild and reflash firmware after changing
+these settings. Never commit Wi-Fi credentials.
+
+## API and security notes
+
+The backend is a small FastAPI application in [`app.py`](app.py). Settings are
+stored in [`settings.json`](settings.json), which should remain local. The
+console has no authentication and can execute build and power operations, so
+keep it on localhost or put it behind an authenticated, carefully configured
+reverse proxy before exposing it to a network.
+
+Power operations use `sudo -n` and intentionally accept an SSH disconnect as
+success during reboot/shutdown. Topic names are validated before being passed
+to the remote ROS shell, and extra make variables are restricted to
+`KEY=VALUE` tokens.
