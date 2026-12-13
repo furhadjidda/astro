@@ -56,7 +56,7 @@ container="$("${validation_compose[@]}" ps -q ros)"
 [[ -n "$container" ]] || { echo "ROS container did not start." >&2; false; }
 docker exec "$container" bash -c '
     set -e
-    source /opt/ros/humble/setup.bash
+    source /opt/ros/jazzy/setup.bash
     source /ws/install/setup.bash
     timeout 200 python3 /usr/local/lib/astro/check_firmware_health.py "$1"
 ' _ "$build_id"

@@ -16,7 +16,7 @@ set -euo pipefail
 if [[ "$1" == clone && "$2" == -b ]]; then
     mkdir -p "$5"
     case "$5" in
-        src/ros2_tracing) mkdir -p "$5/test_tracetools";;
+        src/ros2_tracing) mkdir -p "$5/test_tracetools" "$5/lttngpy";;
         src/rosidl) mkdir -p "$5/rosidl_typesupport_introspection_cpp";;
         src/rclc) mkdir -p "$5/rclc_examples";;
         src/common_interfaces) mkdir -p "$5/actionlib_msgs" "$5/std_srvs";;

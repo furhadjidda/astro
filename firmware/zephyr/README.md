@@ -3,7 +3,7 @@
 ## Build instructions
 Start with [Astro's Zephyr 4.4 host setup](../../docs/zephyr-firmware.md#development-host-environment-zephyr-440):
 Python 3.12+, `~/.venvs/zephyr-4.4`, SDK 1.0.1 with the ESP32-S3 compiler,
-and micro-ROS Humble Python dependencies must be installed first.
+and micro-ROS Jazzy Python dependencies must be installed first.
 
 From the repository root, in each new firmware terminal:
 
@@ -50,7 +50,7 @@ for that build is `~/.venvs/zephyr-4.4`.
 	reads and the MTK3333 GNSS driver were updated for the 4.4 APIs.
 - The micro-ROS build applies `astro_custom_modules/libraries/micro_ros/patches/rcutils-zephyr-isatty.patch`
 	to its rcutils clone. The Python environment also needs `catkin_pkg` and
-	`empy==3.3.4` for the bundled micro-ROS Humble build.
+	`empy==3.3.4` for the bundled micro-ROS Jazzy build.
 - `app_microros_node/CMakeLists.txt` applies `-fpermissive` only to
 	`src/wifi_handler.cpp`, to allow the C++ Ethernet API pointer conversion in
 	Zephyr 4.4. This emits a compiler warning for that conversion. The Zephyr

@@ -152,7 +152,7 @@ firmware/pico/build_pico2_w/*.uf2
 For a running micro-ROS Pico:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source ros2/install/setup.bash
 python3 tools/pico_reboot_and_copy/pico_reboot_and_copy.py \
   firmware/pico/build_pico2_w
@@ -161,7 +161,7 @@ python3 tools/pico_reboot_and_copy/pico_reboot_and_copy.py \
 ## 🟦 Native ROS 2 build and test
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 just ros2-deps
 just ros2
 source ros2/install/setup.bash
@@ -270,7 +270,7 @@ ssh "$PI_USER@$PI_HOST" \
 Every interactive shell must source ROS and the workspace:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ```
 

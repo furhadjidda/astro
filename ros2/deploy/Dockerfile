@@ -1,5 +1,5 @@
-ARG ROS_DISTRO=humble
-FROM ros:${ROS_DISTRO}-ros-base-jammy
+ARG ROS_DISTRO=jazzy
+FROM ros:${ROS_DISTRO}-ros-base-noble
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -13,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libtinyxml2-dev \
     libpython3-dev \
     python3-dev \
-    python3.10-dev \
-    libpython3.10-dev \
+    python3.12-dev \
+    libpython3.12-dev \
     libusb-1.0-0-dev \
     libudev-dev \
     libopencv-dev \
@@ -43,9 +43,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # depthai ROS driver (v3) – installed from apt so depthai-core and
     # vision_msgs are NOT built from source; this eliminates the need to
     # clone depthai-core / depthai-ros / vision_msgs via vcs.
-    # On Humble/Jazzy the packages carry the _v3 suffix.
+    # The Jazzy packages carry the _v3 suffix.
     # If apt cannot find the package, enable the ROS testing repo first:
-    #   echo "deb http://packages.ros.org/ros-testing/ubuntu jammy main" \
+    #   echo "deb http://packages.ros.org/ros-testing/ubuntu noble main" \
     #        > /etc/apt/sources.list.d/ros-testing.list
       ros-${ROS_DISTRO}-depthai-ros-v3 \
     && rm -rf /var/lib/apt/lists/*
@@ -64,7 +64,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gpg gpg-agent \
     && curl -sSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xFB0B24895113F120" \
        | gpg --dearmor -o /etc/apt/keyrings/librealsense.gpg \
     && echo "deb [signed-by=/etc/apt/keyrings/librealsense.gpg] \
-       https://librealsense.intel.com/Debian/apt-repo jammy main" \
+       https://librealsense.intel.com/Debian/apt-repo noble main" \
        > /etc/apt/sources.list.d/librealsense.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \

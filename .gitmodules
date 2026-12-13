@@ -1,7 +1,7 @@
 [submodule "pico_firmware/external/micro_ros_raspberrypi_pico_sdk"]
 	path = firmware/pico/external/micro_ros_raspberrypi_pico_sdk
 	url = https://github.com/micro-ROS/micro_ros_raspberrypi_pico_sdk.git
-	branch = humble
+	branch = jazzy
 [submodule "pico_firmware/external/pico-sdk"]
 	path = firmware/pico/external/pico-sdk
 	url = https://github.com/raspberrypi/pico-sdk.git

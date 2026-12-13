@@ -1,14 +1,14 @@
 # Astro — A TurtleBot3-Based ROS 2 Robot
 
 [![Pico Firmware CI](https://github.com/furhadjidda/astro/actions/workflows/main.yml/badge.svg)](https://github.com/furhadjidda/astro/actions/workflows/main.yml)
-[![ROS 2 CI (Humble)](https://github.com/furhadjidda/astro/actions/workflows/ros2.yml/badge.svg)](https://github.com/furhadjidda/astro/actions/workflows/ros2.yml)
+[![ROS 2 CI (Jazzy)](https://github.com/furhadjidda/astro/actions/workflows/ros2.yml/badge.svg)](https://github.com/furhadjidda/astro/actions/workflows/ros2.yml)
 [![Zephyr CI](https://github.com/furhadjidda/astro/actions/workflows/zephyr.yml/badge.svg)](https://github.com/furhadjidda/astro/actions/workflows/zephyr.yml)
 
 > **Warning** — This is a work in progress with frequent updates.
 
 <img src="docs/images/atro.jpeg" alt="Astro Robot" width="250">
 
-Astro is a differential-drive robot built on the TurtleBot3 platform, powered by a **Raspberry Pi 4** running **ROS 2 Humble**. **Zephyr is the primary firmware platform**; Raspberry Pi Pico/FreeRTOS firmware remains available as an alternative. Both communicate with ROS 2 through **micro-ROS**.
+Astro is a differential-drive robot built on the TurtleBot3 platform, powered by a **Raspberry Pi 4** running a **ROS 2 Jazzy Noble container on Ubuntu 22.04**. **Zephyr is the primary firmware platform**; Raspberry Pi Pico/FreeRTOS firmware remains available as an alternative. Both communicate with ROS 2 through **micro-ROS**.
 
 ## Quick Links
 
@@ -43,7 +43,7 @@ Start with the guide that matches the task:
 
 | Layer | Hardware | Software |
 |-------|----------|----------|
-| **Compute** | Raspberry Pi 4 (4 GB) | Ubuntu 22.04, ROS 2 Humble |
+| **Compute** | Raspberry Pi 4 (4 GB) | Ubuntu 22.04 host, ROS 2 Jazzy in an Ubuntu 24.04 container |
 | **Primary Microcontroller** | ESP32-S3 (RAK / Adafruit) | Zephyr RTOS + micro-ROS |
 | **Alternative Microcontroller** | Pico W / Pico 2W | FreeRTOS + micro-ROS |
 | **Lidar** | RPLidar A1M8 or C1 | `sllidar_ros2` |
@@ -142,10 +142,11 @@ cd astro
 git submodule update --init --recursive
 ```
 
-Build and test the ROS 2 workspace on the host:
+Build and test the ROS 2 workspace inside the Ubuntu 24.04 `astro-jazzy`
+distrobox described in [the ROS 2 setup guide](ros2/README.md):
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 just ros2-deps
 just ros2
 source ros2/install/setup.bash

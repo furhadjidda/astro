@@ -210,7 +210,7 @@ just pico-test
 Flash a running micro-ROS Pico:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source ros2/install/setup.bash
 python3 tools/pico_reboot_and_copy/pico_reboot_and_copy.py firmware/pico/build_pico2_w
 ```
@@ -223,7 +223,7 @@ the `.uf2` from `firmware/pico/build_<target>/` to the Pico mass-storage drive.
 These steps do not start the robot hardware by themselves:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 just ros2-deps
 just ros2
 source ros2/install/setup.bash
@@ -295,7 +295,7 @@ docker compose -p astro -f docker-compose.yml ps -a
 Inside the container, source ROS before querying nodes:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ps -eo pid,ppid,stat,cmd | grep -E '[m]icro_ros_agent|[s]llidar_node|[a]stro_ros_odometry'
