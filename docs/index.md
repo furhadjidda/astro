@@ -4,14 +4,14 @@ layout: default
 # Astro — A TurtleBot3-Based ROS 2 Robot
 
 [![Pico Firmware CI](https://github.com/furhadjidda/astro/actions/workflows/main.yml/badge.svg)](https://github.com/furhadjidda/astro/actions/workflows/main.yml)
-[![ROS 2 CI (Humble)](https://github.com/furhadjidda/astro/actions/workflows/ros2.yml/badge.svg)](https://github.com/furhadjidda/astro/actions/workflows/ros2.yml)
+[![ROS 2 CI (Jazzy)](https://github.com/furhadjidda/astro/actions/workflows/ros2.yml/badge.svg)](https://github.com/furhadjidda/astro/actions/workflows/ros2.yml)
 [![Zephyr CI](https://github.com/furhadjidda/astro/actions/workflows/zephyr.yml/badge.svg)](https://github.com/furhadjidda/astro/actions/workflows/zephyr.yml)
 
 > **Warning** — This is a work in progress with frequent updates.
 
 <img src="images/atro.jpeg" alt="Astro Robot" width="250">
 
-Astro is a differential-drive robot built on the TurtleBot3 platform, powered by a **Raspberry Pi 4** running **ROS 2 Humble**. Low-level sensor I/O and motor control run on microcontrollers (Raspberry Pi Pico or Zephyr-based boards) communicating via **micro-ROS**.
+Astro is a differential-drive robot built on the TurtleBot3 platform, powered by a **Raspberry Pi 4** running ROS 2 Jazzy in an Ubuntu 24.04 container. The Pi host remains Ubuntu 22.04. Low-level sensor I/O and motor control run on microcontrollers (Raspberry Pi Pico or Zephyr-based boards) communicating via **micro-ROS**.
 
 ## Documentation
 
@@ -43,7 +43,7 @@ Choose a part of the guide:
 
 | Layer | Hardware | Software |
 |-------|----------|----------|
-| **Compute** | Raspberry Pi 4 (4 GB) | Ubuntu 22.04, ROS 2 Humble |
+| **Compute** | Raspberry Pi 4 (4 GB) | Ubuntu 22.04 host, ROS 2 Jazzy/Noble container |
 | **Microcontroller** | Pico W / Pico 2W / ESP32-S3 (RAK, Adafruit) | FreeRTOS or Zephyr RTOS + micro-ROS |
 | **Lidar** | RPLidar A1M8 or C1 | `sllidar_ros2` |
 | **Depth Camera** | Intel RealSense D455 | `realsense2_camera` |
@@ -87,7 +87,7 @@ numbers in `config/udev/99-custom.rules` and
 Build and test ROS 2:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 just ros2-deps
 just ros2
 source ros2/install/setup.bash

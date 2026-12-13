@@ -1,6 +1,6 @@
 services:
   ros:
-    image: ${IMAGE:-astro:humble-arm64}
+    image: ${IMAGE:-astro:jazzy-arm64}
     privileged: true
     network_mode: host
     ipc: host

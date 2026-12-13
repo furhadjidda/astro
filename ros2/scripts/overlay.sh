@@ -172,7 +172,7 @@ services:
     entrypoint:
       - /bin/bash
       - -c
-      - 'source /opt/ros/humble/setup.bash && source /ws/install/setup.bash && source /opt/astro-overlay/local_setup.bash && exec "\$\$@"'
+      - 'source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && source /opt/astro-overlay/local_setup.bash && exec "\$\$@"'
       - --
 EOF
     ssh "$target" bash -s -- "$REMOTE_DIR" "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" \

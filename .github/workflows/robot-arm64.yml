@@ -34,8 +34,8 @@ jobs:
       - name: Check image and ROS packages
         shell: bash
         run: |
-          test "$(docker image inspect astro:humble-arm64 --format '{{.Os}}/{{.Architecture}}')" = linux/arm64
-          docker run --rm --platform linux/arm64 astro:humble-arm64 bash -c '
+          test "$(docker image inspect astro:jazzy-arm64 --format '{{.Os}}/{{.Architecture}}')" = linux/arm64
+          docker run --rm --platform linux/arm64 astro:jazzy-arm64 bash -c '
             set -e
             for package in robot_bringup astro_dynamixel_odometry sllidar_ros2 realsense2_camera micro_ros_agent astro_oak_d_lite rmw_cyclonedds_cpp rmw_fastrtps_cpp; do
               ros2 pkg prefix "$package"
@@ -43,7 +43,7 @@ jobs:
             ros2 launch robot_bringup robot_base.launch.py --show-args
             rs-enumerate-devices --help
           '
-          container="$(docker create --platform linux/arm64 astro:humble-arm64)"
+          container="$(docker create --platform linux/arm64 astro:jazzy-arm64)"
           trap 'docker rm "$container" >/dev/null' EXIT
           mkdir -p /tmp/astro-image-udev
           docker cp "$container:/usr/share/astro/udev/." /tmp/astro-image-udev/
@@ -54,7 +54,7 @@ jobs:
           docker run --rm --platform linux/arm64 \
             -e ROS_DOMAIN_ID=83 -e ROS_LOCALHOST_ONLY=1 \
             -v "$GITHUB_WORKSPACE/ros2/tests:/tests:ro" \
-            astro:humble-arm64 bash /tests/rmw-interop.sh
+            astro:jazzy-arm64 bash /tests/rmw-interop.sh
 
       - name: Choose image tag
         if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]')
@@ -85,6 +85,6 @@ jobs:
         env:
           IMAGE_REF: ${{ steps.image.outputs.ref }}
         run: |
-          docker tag astro:humble-arm64 "$IMAGE_REF"
+          docker tag astro:jazzy-arm64 "$IMAGE_REF"
           docker push "$IMAGE_REF"
           echo "Published image: \`$IMAGE_REF\`" >> "$GITHUB_STEP_SUMMARY"

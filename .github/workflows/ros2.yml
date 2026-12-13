@@ -1,4 +1,4 @@
-name: ROS 2 CI (Humble)
+name: ROS 2 CI (Jazzy)
 
 on:
   push:
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
 
     container:
-      image: ros:humble  # 👈 Official Docker image
+      image: ros:jazzy  # 👈 Official Docker image
       options: --privileged  # Needed for some ROS nodes that access /dev
 
     steps:
@@ -36,12 +36,12 @@ jobs:
       shell: bash
       working-directory: ros2
       run: |
-        source /opt/ros/humble/setup.bash
+        source /opt/ros/jazzy/setup.bash
         rosdep install --from-paths src --ignore-src -r -y
 
     - name: Build with colcon
       shell: bash
       working-directory: ros2
       run: |
-        source /opt/ros/humble/setup.bash
+        source /opt/ros/jazzy/setup.bash
         colcon build --event-handlers console_direct+

@@ -102,7 +102,7 @@ async def video(action: str):
         try:
             await ssh(in_ros("ros2 pkg prefix web_video_server"), 25)
         except HTTPException:
-            raise HTTPException(409, "web_video_server missing in image. Add 'ros-humble-web-video-server' "
+            raise HTTPException(409, "web_video_server missing in image. Add 'ros-jazzy-web-video-server' "
                                      "to the Dockerfile apt list and redeploy.")
         await ssh(in_ros(f"pgrep -f '^/[^ ]*/lib/web_video_server/web_video_server([[:space:]]|$)' >/dev/null || ros2 run web_video_server web_video_server "
                          f"--ros-args -p port:={int(s['video_port'])}", detach=True), 25)

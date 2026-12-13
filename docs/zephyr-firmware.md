@@ -89,7 +89,7 @@ west --version
 ```
 
 `catkin_pkg`, Colcon, and the Empy 3.x pin are needed by the bundled
-micro-ROS **Humble** build, in addition to Zephyr's own Python requirements.
+micro-ROS **Jazzy** build, in addition to Zephyr's own Python requirements.
 
 #### 3. Install SDK 1.0.1 and the ESP32-S3 compiler
 
@@ -142,7 +142,7 @@ test -x "$ZEPHYR_SDK_INSTALL_DIR/gnu/xtensa-espressif_esp32s3_zephyr-elf/bin/xte
 
 Expect Python 3.12+, a Zephyr checkout tagged `v4.4.0`, and a successful
 compiler-path check. The post-init setuptools pin matches CI and protects
-micro-ROS Humble compatibility after Zephyr installs its requirements.
+micro-ROS Jazzy compatibility after Zephyr installs its requirements.
 
 **What `just zephyr-init` does:** initializes Astro's West workspace from its
 manifest, fetches modules on a fresh workspace, installs Python requirements

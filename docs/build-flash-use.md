@@ -106,7 +106,7 @@ just pico-test
 ### ROS 2 workspace
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 just ros2-deps
 just ros2
 source ros2/install/setup.bash
@@ -195,7 +195,7 @@ make -C ros2 shell PI=pi.local PI_USER=ubuntu
 Inside the Pi container:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ros2 topic list
@@ -230,7 +230,7 @@ docker compose -p astro -f docker-compose.yml ps -a
 Inside the container:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ps -eo pid,ppid,stat,cmd | grep -E '[m]icro_ros_agent|[s]llidar_node|[a]stro_ros_odometry'
@@ -254,7 +254,7 @@ Hold BOOTSEL while connecting the board, then copy the `.uf2` file from
 For a running micro-ROS Pico:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source ros2/install/setup.bash
 python3 tools/pico_reboot_and_copy/pico_reboot_and_copy.py firmware/pico/build_pico2_w
 ```

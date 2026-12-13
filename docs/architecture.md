@@ -3,7 +3,7 @@
 ## Overview
 
 Astro is a TurtleBot3-based differential-drive robot built around a
-**Raspberry Pi 4** running ROS 2 Humble. Low-level sensor and motor I/O run
+**Raspberry Pi 4** running ROS 2 Jazzy. Low-level sensor and motor I/O run
 primarily on **Zephyr ESP32-S3 boards**; Pico/FreeRTOS firmware is available as
 an alternative. Both communicate with the Pi over micro-ROS.
 

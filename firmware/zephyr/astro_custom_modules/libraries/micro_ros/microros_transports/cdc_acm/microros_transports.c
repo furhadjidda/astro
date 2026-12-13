@@ -1,6 +1,6 @@
 /*
  * micro-ROS custom transport over USB CDC ACM for Zephyr 4.3
- * Compatible with micro-ROS Humble
+ * Compatible with micro-ROS Jazzy
  */
 
 #include <microros_transports.h>
