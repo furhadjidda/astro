@@ -49,7 +49,7 @@ async def ssh(cmd, timeout=20, ok_codes=(0,)):
 def in_ros(cmd, detach=False):
     s = load()
     pre = "source /opt/ros/humble/setup.bash; source /ws/install/setup.bash; "
-    return (f"docker compose -p astro -f ~/{s['remote_dir']}/docker-compose.yml exec "
+    return (f"docker compose -p astro -f \"$HOME\"/{shlex.quote(s['remote_dir'] + '/docker-compose.yml')} exec "
             f"{'-d' if detach else '-T'} ros bash -c {shlex.quote(pre + cmd)}")
 
 # ---------------------------------------------------------------- robot health
@@ -104,10 +104,10 @@ async def video(action: str):
         except HTTPException:
             raise HTTPException(409, "web_video_server missing in image. Add 'ros-humble-web-video-server' "
                                      "to the Dockerfile apt list and redeploy.")
-        await ssh(in_ros(f"pgrep -f web_video_server >/dev/null || ros2 run web_video_server web_video_server "
+        await ssh(in_ros(f"pgrep -f '^/[^ ]*/lib/web_video_server/web_video_server([[:space:]]|$)' >/dev/null || ros2 run web_video_server web_video_server "
                          f"--ros-args -p port:={int(s['video_port'])}", detach=True), 25)
     elif action == "stop":
-        await ssh(in_ros("pkill -f web_video_server || true"), 25)
+        await ssh(in_ros("pkill -f '^/[^ ]*/lib/web_video_server/web_video_server([[:space:]]|$)' || true"), 25)
     else:
         raise HTTPException(404)
     return {"base": f"http://{s['host']}:{int(s['video_port'])}"}
@@ -174,9 +174,13 @@ async def run(action: str):
     cwd = Path(s["repo"]) / (sub if sub != "." else "")
     if not cwd.is_dir():
         raise HTTPException(400, f"directory not found: {cwd}")
+    try:
+        argv = build(s)
+    except ValueError as e:
+        raise HTTPException(400, f"invalid command settings: {e}") from e
     jid = uuid.uuid4().hex[:8]
     jobs[jid] = dict(log=[], pct=None, phase="Starting", done=False, rc=None, action=action, t=time.time())
-    asyncio.create_task(run_job(jobs[jid], build(s), str(cwd)))
+    asyncio.create_task(run_job(jobs[jid], argv, str(cwd)))
     return {"id": jid}
 
 @app.post("/api/jobs/{jid}/cancel")
