@@ -68,7 +68,7 @@ can all make this slow.
 Leave it running and check from **another desktop terminal**:
 
 ```bash
-docker image ls astro:humble-arm64
+docker image ls astro:jazzy-arm64
 ps -eo pid,stat,etime,pcpu,args | grep -E '[d]ocker save|[g]zip|[s]sh pi@'
 ssh pi@pi.local 'df -h; ps -eo pid,stat,etime,pcpu,args | grep -E "[g]zip|[d]ocker load"'
 ```
@@ -86,7 +86,7 @@ To confirm the Pi and loaded image are ARM64, run on the **Pi**:
 
 ```bash
 uname -m
-docker image inspect astro:humble-arm64 --format '{{.Os}}/{{.Architecture}}'
+docker image inspect astro:jazzy-arm64 --format '{{.Os}}/{{.Architecture}}'
 ```
 
 Expect `aarch64` and `linux/arm64`, respectively. Substitute the image tag if
@@ -104,7 +104,7 @@ In the **container shell**, source ROS explicitly: `docker compose exec`
 starts a new process and does not run the image's entrypoint.
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 echo "ROS_DOMAIN_ID=$ROS_DOMAIN_ID RMW_IMPLEMENTATION=$RMW_IMPLEMENTATION"
 ros2 pkg list | grep -E 'robot_bringup|dynamixel|sllidar|realsense|depthai|micro_ros_agent'
@@ -147,7 +147,7 @@ make shell PI=pi.local PI_USER=pi
 Inside the container:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ps -eo pid,ppid,stat,cmd | grep -E '[m]icro_ros_agent|[s]llidar_node|[a]stro_ros_odometry'
@@ -276,7 +276,7 @@ timeout 20s ros2 topic hz /oak/rgb/image_raw
 The driver is a component, normally named `/oak`, in an `oak_container`, not
 a node named after the package. A listed topic does not prove images are
 arriving: check publisher count, endpoint QoS, and the measured rate (the
-Humble `hz` command subscribes with sensor-data QoS). If the
+Jazzy `hz` command subscribes with sensor-data QoS). If the
 node or frames are missing, inspect the launch logs for DepthAI/USB errors,
 check the camera's USB connection and power, and ensure no other process owns
 it. Check in the Pi container first; if that works but a desktop viewer does

@@ -3,7 +3,7 @@ SHELL := /bin/bash
 
 PI ?=
 PI_USER ?= astro
-IMAGE ?= astro:humble-arm64
+IMAGE ?= astro:jazzy-arm64
 REMOTE_DIR ?= astro-robot
 ROS_DOMAIN_ID ?= 10
 RMW_IMPLEMENTATION ?= rmw_cyclonedds_cpp

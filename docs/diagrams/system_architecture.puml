@@ -10,7 +10,7 @@ rectangle "Development Host (x86)" as DEV #E8F4FD {
   RVIZ <--> SLAM_DEV : ROS 2 DDS (Domain ID 10)
 }
 
-rectangle "Raspberry Pi 4  —  Ubuntu 22.04 / ROS 2 Humble" as PI4 #E8FDE8 {
+rectangle "Raspberry Pi 4  —  Ubuntu 22.04 host / ROS 2 Jazzy container" as PI4 #E8FDE8 {
   component "robot_bringup\n(launch)" as BRINGUP
   component "astro_slam\n(Cartographer)" as SLAM
   component "astro_navigation\n(Nav2)" as NAV

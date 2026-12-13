@@ -39,6 +39,26 @@ and checks the firmware build ID over micro-ROS.
 Run this guide's commands from `astro/ros2/` on the development host unless a
 section states otherwise.
 
+### Ubuntu 24.04 host development environment
+
+Jazzy is supported on Ubuntu 24.04, not the Ubuntu 22.04 host OS. Use a
+Ubuntu 24.04 distrobox for interactive ROS development while keeping Docker
+and Buildx on the host for ARM64 image builds:
+
+```bash
+distrobox create --name astro-jazzy --image ubuntu:24.04
+distrobox enter astro-jazzy
+sudo apt update
+sudo apt install -y curl git build-essential python3-vcstool python3-rosdep \
+  python3-colcon-common-extensions just
+```
+
+Install ROS 2 Jazzy in the distrobox using the
+[official Ubuntu 24.04 instructions](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html),
+then build from the repository with `source /opt/ros/jazzy/setup.bash`.
+Keep Docker access available inside the distrobox, or run image/deployment
+commands from the Ubuntu 22.04 host shell.
+
 ### Zephyr 4.4 firmware build environment
 
 **`just zephyr-init` is not a complete host installation.** First follow
@@ -46,7 +66,7 @@ section states otherwise.
 to install Python **3.12+**, create `~/.venvs/zephyr-4.4`, and install
 **Zephyr SDK 1.0.1** with its ESP32-S3 Xtensa compiler and host tools.
 The setup also installs West, Colcon, `catkin_pkg`, `empy==3.3.4`, and the
-Humble-compatible setuptools version.
+Jazzy-compatible setuptools version.
 
 After that one-time installation, run in each new firmware terminal:
 
@@ -97,7 +117,7 @@ Native ROS 2 build: use a separate terminal **without the Zephyr venv
 activated**, keeping the host ROS 2 installation's Python environment.
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 just ros2-deps
 just ros2
 source install/setup.bash
@@ -196,7 +216,7 @@ make shell PI=pi.local PI_USER=ubuntu
 Inside the container:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ros2 topic list
@@ -238,7 +258,7 @@ docker compose -p astro -f docker-compose.yml exec ros bash
 Inside the container, source ROS before using ROS 2 commands:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ros2 topic list
@@ -327,7 +347,7 @@ make shell PI=pi.local PI_USER=ubuntu
 Inside the container:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ps -eo pid,ppid,stat,cmd | grep -E '[m]icro_ros_agent|[s]llidar_node|[a]stro_ros_odometry|[r]obot_state_publisher'

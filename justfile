@@ -24,8 +24,8 @@
 # ROS 2:
 #   just ros2                        Build ROS 2 workspace (native)
 #   just ros2-deps                   Import repos + install rosdep deps
-#   just ros2-pi4                    Cross-compile for Pi4 (Docker)
-#   just ros2-pi4 ubuntu@10.0.0.1   Cross-compile + deploy to Pi4
+#   just ros2-pi4                    Cross-compile for Pi4 (Docker; build-only)
+#   make -C ros2 deploy PI=...       Build and deploy the Jazzy container to Pi4
 #
 # Clean:
 #   just clean                       Clean ALL build artifacts
@@ -200,26 +200,26 @@ zephyr-microros-rak esp_device="/dev/rak_wireless_esp32s3":
 [group('ros2')]
 ros2-deps:
     cd {{ ros2_dir }} && vcs import . < astro.repos
-    bash -c 'source /opt/ros/humble/setup.bash && cd {{ ros2_dir }} && rosdep install --from-paths src --ignore-src -r -y'
+    bash -c 'source /opt/ros/jazzy/setup.bash && cd {{ ros2_dir }} && rosdep install --from-paths src --ignore-src -r -y'
 
 # Build ROS 2 workspace (native)
 [group('ros2')]
 ros2:
     bash -c 'cd {{ ros2_dir }} && colcon build --event-handlers console_direct+'
 
-# Cross-compile ROS 2 for Pi4 (optionally deploy: just ros2-pi4 ubuntu@<ip>)
+# Cross-compile ROS 2 for Pi4 (build-only; deployment uses `make deploy`).
 # Extra flags are forwarded to build_and_deploy_pi4.py, e.g.:
-#   just ros2-pi4 '' --rebuild-image --first-run
+#   just ros2-pi4 --rebuild-image --first-run
 [group('ros2')]
 ros2-pi4 pi="" *FLAGS="":
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ ros2_dir }}
     if [[ -n "{{ pi }}" ]]; then
-        python3 deploy/build_and_deploy_pi4.py --pi "{{ pi }}" {{ FLAGS }}
-    else
-        python3 deploy/build_and_deploy_pi4.py --skip-deploy {{ FLAGS }}
+        echo "Pi deployment is handled by: make -C ros2 deploy PI='{{ pi }}'" >&2
+        exit 2
     fi
+    python3 deploy/build_and_deploy_pi4.py --skip-deploy {{ FLAGS }}
 
 # ==============================================================================
 # Clean targets

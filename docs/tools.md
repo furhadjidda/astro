@@ -6,12 +6,12 @@ Run commands from the repository root unless a command shows a different directo
 
 | Tool | Purpose | Usage |
 |------|---------|-------|
-| `just` | Canonical interface for Pico, Zephyr, ROS 2, cross-compilation, and cleanup tasks. | `just`, `just pico pico2_w`, `just zephyr app_sensor_node rak`, `just ros2`, `just ros2-pi4 ubuntu@<pi-ip>` |
+| `just` | Canonical interface for Pico, Zephyr, ROS 2, cross-compilation, and cleanup tasks. | `just`, `just pico pico2_w`, `just zephyr app_sensor_node rak`, `just ros2`, `just ros2-pi4 --first-run` |
 | `vcs` | Imports ROS 2 source repositories declared in `ros2/astro.repos`. Used by `just ros2-deps`. | `just ros2-deps` |
 | `rosdep` | Installs system dependencies declared by the ROS 2 packages. Used by `just ros2-deps`. | `just ros2-deps` |
 | `colcon` | Builds the native ROS 2 workspace. Wrapped by `just ros2`. | `just ros2` |
 | `west` | Initializes, builds, and flashes Zephyr applications. Wrapped by the Zephyr `just` recipes. | `just zephyr-init`; `just zephyr <app> <rak|feather>` |
-| `ros2/deploy/build_and_deploy_pi4.py` | Builds the ROS 2 workspace for ARM64 in Docker/QEMU and deploys it to a Pi with `rsync`. | `just ros2-pi4 ubuntu@<pi-ip> --first-run`; build only: `just ros2-pi4` |
+| `ros2/deploy/build_and_deploy_pi4.py` | Build-only ARM64 ROS 2 workspace helper for Docker/QEMU and CI; direct Pi rsync deployment is deprecated. | `just ros2-pi4 --first-run`; deploy with `make -C ros2 deploy PI=<pi-ip> PI_USER=ubuntu` |
 
 Refer to [Build, Flash, and Use Astro](build-flash-use.md) for prerequisites and the complete build and deployment sequence.
 
@@ -38,7 +38,7 @@ The Pico uploader also needs a sourced ROS 2 environment and `rclpy`, normally p
 | Tool | Purpose | Usage |
 |------|---------|-------|
 | `tools/transfer_to_target/transfer_to_target_ui.py` | GUI SCP client for uploading a selected directory to an Astro target. The destination defaults to `/home/astro/ros2_ws`; settings are stored beside the script. | `cd tools/transfer_to_target && python3 transfer_to_target_ui.py` |
-| `tools/transfer_to_target/transfer_to_target.py` | Legacy command-line SCP client intended to upload a fixed ROS 2 source set. | Do not use for new deployments; use `just ros2-pi4 ubuntu@<pi-ip>` instead. |
+| `tools/transfer_to_target/transfer_to_target.py` | Legacy command-line SCP client intended to upload a fixed ROS 2 source set. | Do not use for new deployments; use the container deployment in `ros2/Makefile`. |
 
 The transfer GUI requires `paramiko`, `scp`, and `PyQt5`:
 

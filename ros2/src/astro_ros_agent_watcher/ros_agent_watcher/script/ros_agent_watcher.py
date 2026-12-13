@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-micro_ros_agent watchdog for ROS 2 Humble.
+micro_ros_agent watchdog for ROS 2 Jazzy.
 
 Monitors a heartbeat topic and restarts the micro_ros_agent process
 if no message is received within the timeout window.
