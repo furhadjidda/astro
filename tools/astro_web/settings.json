@@ -1,0 +1,17 @@
+{
+  "repo": "/projects/github_repos/astro",
+  "fw_dir": "/projects/github_repos/astro/firmware/zephyr/app_microros_node",
+  "host": "10.0.0.27",
+  "user": "astro",
+  "model": "burger",
+  "flash": false,
+  "remote_dir": "astro-robot",
+  "lidar": "c1",
+  "transport": "udp",
+  "udp_port": 8888,
+  "oak": false,
+  "oak_mode": "rgb",
+  "domain_id": 10,
+  "video_port": 8080,
+  "extra_make": ""
+}
