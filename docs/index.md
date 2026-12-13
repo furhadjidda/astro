@@ -97,8 +97,16 @@ colcon test-result --verbose
 
 Build the primary Zephyr firmware:
 
+First install the [Zephyr 4.4 host environment](zephyr-firmware.md#development-host-environment-zephyr-440):
+Python 3.12+, the firmware venv, SDK 1.0.1, and the ESP32-S3 compiler.
+`just zephyr-init` alone does not install them.
+
 ```bash
+source "$HOME/.venvs/zephyr-4.4/bin/activate"
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
 just zephyr-init
+python -m pip install "setuptools<80"
 just zephyr app_microros_node rak
 ```
 

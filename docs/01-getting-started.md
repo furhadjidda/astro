@@ -52,8 +52,9 @@ Every clone needs a private Zephyr overlay. The example file is
 `local.conf` and fill in the robot network values:
 
 ```bash
-cp firmware/zephyr/app_microros_node/local.conf.example \
-  firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/app_microros_node/local.conf || \
+  cp firmware/zephyr/app_microros_node/local.conf.example \
+     firmware/zephyr/app_microros_node/local.conf
 ```
 
 Edit `firmware/zephyr/app_microros_node/local.conf`:
@@ -159,10 +160,19 @@ adds firmware build and flash steps through the Pi USB connection.
 
 ### Zephyr (primary): RAK or Adafruit Feather
 
-Initialize and build once:
+First complete [Zephyr 4.4 host setup](zephyr-firmware.md#development-host-environment-zephyr-440)
+on the development host: Python 3.12+, the firmware venv, SDK 1.0.1 with the
+ESP32-S3 compiler, and micro-ROS Python dependencies. `just zephyr-init`
+does not install the environment or SDK.
+
+Activate the environment in each terminal, then initialize and build:
 
 ```bash
+source "$HOME/.venvs/zephyr-4.4/bin/activate"
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
 just zephyr-init
+python -m pip install "setuptools<80"
 just zephyr app_sensor_node rak
 just zephyr app_sensor_node feather
 just zephyr app_microros_node rak

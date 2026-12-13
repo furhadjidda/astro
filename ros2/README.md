@@ -36,12 +36,42 @@ and checks the firmware build ID over micro-ROS.
 
 ## Host setup
 
+Run this guide's commands from `astro/ros2/` on the development host unless a
+section states otherwise.
+
+### Zephyr 4.4 firmware build environment
+
+**`just zephyr-init` is not a complete host installation.** First follow
+[Zephyr host setup](../docs/zephyr-firmware.md#development-host-environment-zephyr-440)
+to install Python **3.12+**, create `~/.venvs/zephyr-4.4`, and install
+**Zephyr SDK 1.0.1** with its ESP32-S3 Xtensa compiler and host tools.
+The setup also installs West, Colcon, `catkin_pkg`, `empy==3.3.4`, and the
+Humble-compatible setuptools version.
+
+After that one-time installation, run in each new firmware terminal:
+
+```bash
+source "$HOME/.venvs/zephyr-4.4/bin/activate"
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
+just zephyr-init
+python -m pip install "setuptools<80"
+```
+
+The recipe downloads Astro's pinned `v4.4.0` workspace on first use, installs
+Python requirements into the active venv, and fetches Espressif blobs. It
+does not create the venv or install the SDK. For an older checkout, see the
+explicit workspace update instructions in the host setup guide.
+
+### Configure the firmware network
+
 Before building the primary Zephyr firmware, create the ignored local network
 configuration:
 
 ```bash
-cp ../firmware/zephyr/app_microros_node/local.conf.example \
-  ../firmware/zephyr/app_microros_node/local.conf
+test -e ../firmware/zephyr/app_microros_node/local.conf || \
+  cp ../firmware/zephyr/app_microros_node/local.conf.example \
+     ../firmware/zephyr/app_microros_node/local.conf
 ```
 
 Edit `firmware/zephyr/app_microros_node/local.conf` with the Pi IPv4 address
@@ -54,7 +84,6 @@ and reflash firmware after changing these values.
 Install Docker with Buildx and confirm that the host can reach the Pi:
 
 ```bash
-cd ros2
 make setup-buildx
 ssh ubuntu@pi.local 'uname -m && docker info && docker compose version'
 ```
@@ -64,11 +93,11 @@ before deploying hardware.
 
 ## Build and test on the host
 
-Native ROS 2 build:
+Native ROS 2 build: use a separate terminal **without the Zephyr venv
+activated**, keeping the host ROS 2 installation's Python environment.
 
 ```bash
 source /opt/ros/humble/setup.bash
-cd ros2
 just ros2-deps
 just ros2
 source install/setup.bash
@@ -137,9 +166,21 @@ just zephyr-microros-rak
 The complete firmware deployment can build Zephyr and flash through the Pi:
 
 ```bash
-cd ros2
 make deploy PI=pi.local PI_USER=ubuntu FLASH_FIRMWARE=1
 ```
+
+This target activates `~/.venvs/zephyr-4.4` and uses
+`~/zephyr-sdk-1.0.1`; both must already exist and `just zephyr-init` must have
+completed. For different installation paths:
+
+```bash
+make deploy PI=pi.local PI_USER=ubuntu FLASH_FIRMWARE=1 \
+  ZEPHYR_VENV="$HOME/my-zephyr-venv" \
+  ZEPHYR_SDK_INSTALL_DIR="$HOME/my-zephyr-sdk"
+```
+
+The Pi needs Docker and the USB device, **not** a Python firmware venv or
+Zephyr SDK. Firmware compilation happens on the development host.
 
 See [micro-ROS troubleshooting](docs/TROUBLESHOOTING.md) if the firmware cannot
 reach the agent.

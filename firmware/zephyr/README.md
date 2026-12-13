@@ -1,9 +1,25 @@
 # Zephyr Workspace
 
 ## Build instructions
-You will need to follow these instructions to be able to create an environment for west
-https://docs.zephyrproject.org/latest/develop/getting_started/index.html
-once done you need to activate the virtual environment to be able to build the repo and apps
+Start with [Astro's Zephyr 4.4 host setup](../../docs/zephyr-firmware.md#development-host-environment-zephyr-440):
+Python 3.12+, `~/.venvs/zephyr-4.4`, SDK 1.0.1 with the ESP32-S3 compiler,
+and micro-ROS Humble Python dependencies must be installed first.
+
+From the repository root, in each new firmware terminal:
+
+```bash
+source "$HOME/.venvs/zephyr-4.4/bin/activate"
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
+just zephyr-init
+python -m pip install "setuptools<80"
+just zephyr app_microros_node rak
+```
+
+Configure the app's private `local.conf` before building. `just zephyr-init`
+fetches workspace modules, Python requirements, and Espressif blobs; it does
+not install Python or the SDK, or create/activate the venv. Existing
+workspaces need an explicit `west update --narrow` after manifest changes.
 
 Note # 1: All the Zephyr supported board are listed here - https://docs.zephyrproject.org/latest/boards/index.html#
 
@@ -83,9 +99,9 @@ overlay values and the source-specific `-fpermissive` setting.
 
 
 ### In this directory follow the below commands to set up the space.
-```
-west init .
-west update
+```bash
+west init -l west    # only if .west does not exist; normally use just zephyr-init
+west update --narrow
 ```
 
 #### To build different boards

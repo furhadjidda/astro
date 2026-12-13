@@ -59,8 +59,9 @@ git submodule update --init --recursive
 Create the private Zephyr configuration:
 
 ```bash
-cp firmware/zephyr/app_microros_node/local.conf.example \
-  firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/app_microros_node/local.conf || \
+  cp firmware/zephyr/app_microros_node/local.conf.example \
+     firmware/zephyr/app_microros_node/local.conf
 ```
 
 Edit `firmware/zephyr/app_microros_node/local.conf`:
@@ -89,10 +90,24 @@ udevadm info --name=/dev/ttyUSB0 --attribute-walk |
 
 ## 🟦 Zephyr firmware (primary)
 
+**One-time host installation:** follow
+[Zephyr 4.4 setup](zephyr-firmware.md#development-host-environment-zephyr-440)
+for Python 3.12, the venv, SDK 1.0.1, ESP32-S3 compiler, and micro-ROS
+dependencies. `just zephyr-init` does not install these.
+
+**Every new firmware terminal:**
+
+```bash
+source "$HOME/.venvs/zephyr-4.4/bin/activate"
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
+```
+
 Run from the repository root:
 
 ```bash
 just zephyr-init
+python -m pip install "setuptools<80"
 just zephyr app_microros_node rak
 just zephyr app_sensor_node rak
 just zephyr app_sensor_node feather
@@ -108,6 +123,9 @@ just zephyr-microros-rak /dev/ttyUSB0
 ```
 
 Build the firmware image and flash through the Pi:
+
+The default venv/SDK paths above match integrated deployment. The Pi does
+not need a Zephyr build environment.
 
 ```bash
 cd ros2

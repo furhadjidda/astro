@@ -65,13 +65,17 @@ Start with the guide that matches the task:
 
 ### Required setup immediately after cloning
 
-Zephyr firmware is not buildable for your robot until
-[firmware/zephyr/app_microros_node/local.conf](firmware/zephyr/app_microros_node/local.conf)
-contains the network settings for the physical robot:
+Before building Zephyr firmware, complete
+[Zephyr 4.4 host setup](docs/zephyr-firmware.md#development-host-environment-zephyr-440)
+(Python 3.12+, firmware venv, SDK 1.0.1, ESP32-S3 compiler). Then create the
+ignored local configuration from the
+[template](firmware/zephyr/app_microros_node/local.conf.example) and set the
+network settings for the physical robot:
 
 ```bash
-cp firmware/zephyr/app_microros_node/local.conf.example \
-  firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/app_microros_node/local.conf || \
+  cp firmware/zephyr/app_microros_node/local.conf.example \
+     firmware/zephyr/app_microros_node/local.conf
 ```
 
 Edit `firmware/zephyr/app_microros_node/local.conf` and set:
@@ -88,7 +92,6 @@ Zephyr firmware, so rebuild and reflash after changing any value:
 
 ```bash
 git check-ignore -v firmware/zephyr/app_microros_node/local.conf
-just zephyr app_microros_node rak
 ```
 
 The device-specific RAK udev symlinks are also hardware-specific. Before
@@ -152,8 +155,16 @@ colcon test-result --verbose
 
 Build the primary Zephyr firmware:
 
+After the [one-time host installation](docs/zephyr-firmware.md#development-host-environment-zephyr-440),
+activate the environment in each new firmware terminal. `just zephyr-init`
+only initializes workspace dependencies and blobs, not the venv or SDK.
+
 ```bash
+source "$HOME/.venvs/zephyr-4.4/bin/activate"
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
 just zephyr-init
+python -m pip install "setuptools<80"
 just zephyr app_microros_node rak
 ```
 

@@ -39,8 +39,9 @@ Before the first firmware build, create the ignored local Zephyr
 configuration:
 
 ```bash
-cp firmware/zephyr/app_microros_node/local.conf.example \
-  firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/app_microros_node/local.conf || \
+  cp firmware/zephyr/app_microros_node/local.conf.example \
+     firmware/zephyr/app_microros_node/local.conf
 ```
 
 Set the Pi IPv4 address reachable by the board, UDP port `8888`, Wi-Fi SSID,
@@ -65,8 +66,16 @@ Run repository commands from the repository root unless stated otherwise.
 
 ### Zephyr firmware (primary)
 
+**First install the [Zephyr 4.4 host environment](zephyr-firmware.md#development-host-environment-zephyr-440):**
+Python 3.12+, a dedicated venv, SDK 1.0.1, and the ESP32-S3 Xtensa compiler.
+`just zephyr-init` alone does not install these prerequisites.
+
 ```bash
+source "$HOME/.venvs/zephyr-4.4/bin/activate"
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
 just zephyr-init
+python -m pip install "setuptools<80"
 just zephyr app_microros_node rak
 just zephyr app_sensor_node feather
 just zephyr-examples rak
