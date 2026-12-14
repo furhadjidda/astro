@@ -114,7 +114,7 @@ case "${1:-}" in
     container="$(docker create --platform linux/arm64 "$image_id")"
     trap 'docker rm "$container" >/dev/null' EXIT
     docker cp "$container:/ws/install/." "$baseline/expected/install/"
-    docker cp "$container:/usr/local/lib/." "$baseline/expected/runtime-lib/"
+    docker cp "$container:/opt/ros/jazzy/lib/." "$baseline/expected/runtime-lib/"
     docker rm "$container" >/dev/null
     trap - EXIT
     docker buildx build --platform linux/arm64 --target overlay-fingerprint \

@@ -131,6 +131,83 @@ Build the Pi image, without starting the robot:
 make build
 ```
 
+The image uses a reusable dependency image containing the compiled micro-ROS
+Agent and external ROS packages. Build that image locally the first time, or
+pull the published GHCR image used by CI:
+
+```bash
+make build-dependencies \
+  BUILDER=default \
+  BUILD_JOBS=4 \
+  PARALLEL_WORKERS=4
+make build BUILDER=default
+```
+
+The Makefile derives the GHCR owner from the Git remote and sets the default
+dependency image to
+`ghcr.io/<owner>/astro:jazzy-arm64-dependencies`. Therefore, once the image
+has been published, the normal build command is simply:
+
+```bash
+docker pull ghcr.io/<owner>/astro:jazzy-arm64-dependencies
+make build
+```
+
+`BUILDER=default` is needed when consuming a locally loaded image with
+Docker's default Buildx driver. The CI workflow uses its setup-buildx
+container builder and consumes the published GHCR image.
+
+To publish a locally built dependency image:
+
+```bash
+docker login ghcr.io
+make publish-dependencies BUILDER=default
+```
+
+The published tag is the same one used by CI. Do not use `make clean` to
+remove it; that target removes only the final application image. Rebuild and
+republish the dependency image when
+[Dockerfile.dependencies](Dockerfile.dependencies), `astro.repos`, the ROS
+distribution, system dependencies, or external repository versions change:
+
+```bash
+make publish-dependencies \
+  BUILDER=default \
+  BUILD_JOBS=4 \
+  PARALLEL_WORKERS=4
+```
+
+For ordinary changes under `src/`, use only:
+
+```bash
+make build
+make deploy PI=pi.local PI_USER=ubuntu
+```
+
+The `main` branch CI workflow also rebuilds and publishes the dependency image
+before building the application image. Pull requests consume the published
+dependency image and do not rebuild the external workspace.
+
+To remove generated native ROS 2 artifacts and the local Docker image before
+rebuilding:
+
+```bash
+make clean
+make build
+```
+
+`make clean` removes `build/`, `install/`, and `log/` from the native workspace.
+It does not remove Docker BuildKit's shared cache. To force Docker to rebuild
+all image layers, including external dependencies, also run:
+
+```bash
+make clean clean-docker-cache
+make build
+```
+
+`clean-docker-cache` removes all unused BuildKit cache for the selected Docker
+builder, which can affect other Docker projects on the host.
+
 To test hardware-independent launch arguments and nodes, source the native
 workspace and use `ros2 launch` only for packages that do not require robot
 devices. Running `robot_base.launch.py` on the host will fail or remain
@@ -412,6 +489,8 @@ Run from `ros2/` on the development host:
 | Task | Command |
 |---|---|
 | Set up ARM64 emulation | `make setup-buildx` |
+| Build dependency image | `make build-dependencies` |
+| Publish dependency image | `make publish-dependencies BUILDER=default` |
 | Build ARM64 image | `make build` |
 | Deploy to Pi | `make deploy PI=pi.local PI_USER=ubuntu` |
 | Follow logs | `make logs PI=pi.local PI_USER=ubuntu` |

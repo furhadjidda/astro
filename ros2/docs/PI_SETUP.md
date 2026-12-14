@@ -175,12 +175,12 @@ docker buildx build --platform linux/arm64 --load -f DockerFile \
   -t astro:jazzy-arm64 .
 ```
 
-Base image digests and the librealsense version are pinned, but external Git
-sources follow branches. A clean fetch can pick up new commits, so builds are
-not fully reproducible; ROS/Ubuntu apt packages, rosdep rules and some upstream
-build downloads are also not snapshot pinned. The external fetch and colcon
-layers and BuildKit ccache are reused when local packages change. To fetch
-current branch heads deliberately, rebuild the fetch stage on the desktop:
+The RealSense SDK and ROS driver are installed from the Jazzy ARM64 package
+repositories. ROS/Ubuntu apt packages, rosdep rules and some upstream build
+downloads are not snapshot pinned, so builds are not fully reproducible. The
+external fetch and colcon layers and BuildKit ccache are reused when local
+packages change. To fetch current external branch heads deliberately, rebuild
+the fetch stage on the desktop:
 
 ```bash
 docker buildx build --platform linux/arm64 --load -f DockerFile \
