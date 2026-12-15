@@ -1,20 +1,47 @@
 """Astro robot control UI backend.  Run: uvicorn app:app --host 127.0.0.1 --port 8000"""
-import asyncio, json, re, shlex, time, uuid
+
+import asyncio
+import json
+import re
+import shlex
+import time
+import uuid
 from asyncio.subprocess import PIPE, STDOUT
 from pathlib import Path
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 
-ROOT = Path(__file__).parent
+ROOT = Path(__file__).resolve().parent
+REPO_ROOT = ROOT.parents[1]
 CFG = ROOT / "settings.json"
-DEFAULTS = dict(repo="/projects/github_repos/astro",
-                fw_dir="/projects/github_repos/astro/firmware/zephyr/app_microros_node",
-                host="pi.local", user="ubuntu", model="waffle", flash=False,
-                remote_dir="astro-robot", lidar="c1", transport="udp", udp_port=8888,
-                oak=False, oak_mode="rgb", domain_id=10, video_port=8080, extra_make="")
-HOST_RE, USER_RE, TOPIC_RE = (re.compile(p) for p in (r"^[\w][\w.\-]*$", r"^[\w][\w.\-]*$", r"^/[\w/]+$"))
+DEFAULTS = {
+    "repo": ".",
+    "fw_dir": "firmware/zephyr/app_microros_node",
+    "host": "pi.local",
+    "user": "ubuntu",
+    "model": "waffle",
+    "flash": False,
+    "remote_dir": "astro-robot",
+    "lidar": "c1",
+    "transport": "udp",
+    "udp_port": 8888,
+    "oak": False,
+    "oak_mode": "rgb",
+    "domain_id": 10,
+    "video_port": 8080,
+    "extra_make": "",
+}
+HOST_RE, USER_RE, TOPIC_RE = (
+    re.compile(p) for p in (r"^[\w][\w.\-]*$", r"^[\w][\w.\-]*$", r"^/[\w/]+$")
+)
 app = FastAPI()
+
+
+def repo_path(path: str) -> Path:
+    value = Path(path)
+    return value if value.is_absolute() else REPO_ROOT / value
+
 
 def load():
     s = dict(DEFAULTS)
@@ -22,77 +49,120 @@ def load():
         s.update(json.loads(CFG.read_text()))
     return s
 
+
 @app.get("/api/settings")
-def get_settings(): return load()
+def get_settings():
+    return load()
+
 
 @app.put("/api/settings")
 def put_settings(body: dict):
     s = {**load(), **{k: v for k, v in body.items() if k in DEFAULTS}}
     if not HOST_RE.match(str(s["host"])) or not USER_RE.match(str(s["user"])):
         raise HTTPException(400, "invalid host or user")
-    CFG.write_text(json.dumps(s, indent=2)); return s
+    CFG.write_text(json.dumps(s, indent=2))
+    return s
+
 
 # ---------------------------------------------------------------- SSH helpers
 async def ssh(cmd, timeout=20, ok_codes=(0,)):
     s = load()
     p = await asyncio.create_subprocess_exec(
-        "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", f"{s['user']}@{s['host']}", cmd,
-        stdout=PIPE, stderr=PIPE)
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=5",
+        f"{s['user']}@{s['host']}",
+        cmd,
+        stdout=PIPE,
+        stderr=PIPE,
+    )
     try:
         o, e = await asyncio.wait_for(p.communicate(), timeout)
-    except asyncio.TimeoutError:
-        p.kill(); raise HTTPException(504, "ssh timeout")
+    except TimeoutError:
+        p.kill()
+        raise HTTPException(504, "ssh timeout")
     if p.returncode not in ok_codes:
-        raise HTTPException(502, (e.decode() or o.decode()).strip()[-400:] or f"ssh exit {p.returncode}")
+        raise HTTPException(
+            502, (e.decode() or o.decode()).strip()[-400:] or f"ssh exit {p.returncode}"
+        )
     return o.decode()
+
 
 def in_ros(cmd, detach=False):
     s = load()
     pre = "source /opt/ros/humble/setup.bash; source /ws/install/setup.bash; "
-    return (f"docker compose -p astro -f \"$HOME\"/{shlex.quote(s['remote_dir'] + '/docker-compose.yml')} exec "
-            f"{'-d' if detach else '-T'} ros bash -c {shlex.quote(pre + cmd)}")
+    return (
+        f"docker compose -p astro -f ~/{s['remote_dir']}/docker-compose.yml exec "
+        f"{'-d' if detach else '-T'} ros bash -c {shlex.quote(pre + cmd)}"
+    )
+
 
 # ---------------------------------------------------------------- robot health
 @app.get("/api/robot/status")
 async def status():
-    out = await ssh("cat /proc/loadavg; nproc; df -B1 / | tail -1; free -b | sed -n 2p; "
-                    "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null; uptime -p")
+    out = await ssh(
+        "cat /proc/loadavg; nproc; df -B1 / | tail -1; free -b | sed -n 2p; "
+        "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null; uptime -p"
+    )
     l = out.strip().split("\n")
-    load_ = [float(x) for x in l[0].split()[:3]]; cores = int(l[1])
-    d = l[2].split(); m = l[3].split()
-    return dict(load=load_, cores=cores, cpu_pct=min(100, round(load_[0] / cores * 100)),
-                disk=dict(total=int(d[1]), used=int(d[2]), free=int(d[3]), pct=d[4]),
-                mem=dict(total=int(m[1]), used=int(m[2])),
-                temp_c=int(l[4]) / 1000 if len(l) > 5 and l[4].isdigit() else None, uptime=l[-1])
+    load_ = [float(x) for x in l[0].split()[:3]]
+    cores = int(l[1])
+    d = l[2].split()
+    m = l[3].split()
+    return {
+        "load": load_,
+        "cores": cores,
+        "cpu_pct": min(100, round(load_[0] / cores * 100)),
+        "disk": {"total": int(d[1]), "used": int(d[2]), "free": int(d[3]), "pct": d[4]},
+        "mem": {"total": int(m[1]), "used": int(m[2])},
+        "temp_c": int(l[4]) / 1000 if len(l) > 5 and l[4].isdigit() else None,
+        "uptime": l[-1],
+    }
+
 
 @app.post("/api/robot/{action}")
 async def power(action: str):
     if action not in ("reboot", "shutdown"):
         raise HTTPException(404)
-    await ssh("sudo -n " + ("systemctl reboot" if action == "reboot" else "systemctl poweroff"),
-              ok_codes=(0, 255))  # 255: connection dropped as the Pi goes down
+    await ssh(
+        "sudo -n "
+        + ("systemctl reboot" if action == "reboot" else "systemctl poweroff"),
+        ok_codes=(0, 255),
+    )  # 255: connection dropped as the Pi goes down
     return {"ok": True}
+
 
 # ---------------------------------------------------------------- ROS 2
 @app.get("/api/ros/nodes")
 async def nodes():
     return (await ssh(in_ros("ros2 node list"), 25)).split()
 
+
 @app.get("/api/ros/topics")
 async def topics():
     out = await ssh(in_ros("ros2 topic list -t"), 25)
-    return [dict(name=m[1], type=m[2]) for m in (re.match(r"(\S+) \[(.+)\]", x) for x in out.splitlines()) if m]
+    return [
+        {"name": m[1], "type": m[2]}
+        for m in (re.match(r"(\S+) \[(.+)\]", x) for x in out.splitlines())
+        if m
+    ]
+
 
 @app.get("/api/ros/topic")
 async def topic(name: str, mode: str = "info"):
     if not TOPIC_RE.match(name):
         raise HTTPException(400, "bad topic")
-    cmd = {"info": f"ros2 topic info -v {name}",
-           "hz": f"timeout 6 ros2 topic hz {name} --window 20 || true",
-           "echo": f"timeout 10 ros2 topic echo --once --qos-reliability best_effort {name} | head -c 4000 || true"}.get(mode)
+    cmd = {
+        "info": f"ros2 topic info -v {name}",
+        "hz": f"timeout 6 ros2 topic hz {name} --window 20 || true",
+        "echo": f"timeout 10 ros2 topic echo --once --qos-reliability best_effort {name} | head -c 4000 || true",
+    }.get(mode)
     if not cmd:
         raise HTTPException(400, "bad mode")
     return {"text": await ssh(in_ros(cmd), 30)}
+
 
 # ---------------------------------------------------------------- video (web_video_server MJPEG)
 @app.post("/api/video/{action}")
@@ -102,67 +172,144 @@ async def video(action: str):
         try:
             await ssh(in_ros("ros2 pkg prefix web_video_server"), 25)
         except HTTPException:
-            raise HTTPException(409, "web_video_server missing in image. Add 'ros-jazzy-web-video-server' "
-                                     "to the Dockerfile apt list and redeploy.")
-        await ssh(in_ros(f"pgrep -f '^/[^ ]*/lib/web_video_server/web_video_server([[:space:]]|$)' >/dev/null || ros2 run web_video_server web_video_server "
-                         f"--ros-args -p port:={int(s['video_port'])}", detach=True), 25)
+            raise HTTPException(
+                409,
+                "web_video_server missing in image. Add 'ros-humble-web-video-server' "
+                "to the Dockerfile apt list and redeploy.",
+            )
+        await ssh(
+            in_ros(
+                f"pgrep -f web_video_server >/dev/null || ros2 run web_video_server web_video_server "
+                f"--ros-args -p port:={int(s['video_port'])}",
+                detach=True,
+            ),
+            25,
+        )
     elif action == "stop":
-        await ssh(in_ros("pkill -f '^/[^ ]*/lib/web_video_server/web_video_server([[:space:]]|$)' || true"), 25)
+        await ssh(in_ros("pkill -f web_video_server || true"), 25)
     else:
         raise HTTPException(404)
     return {"base": f"http://{s['host']}:{int(s['video_port'])}"}
 
+
 # ---------------------------------------------------------------- jobs (deploy / flash / container control)
 jobs: dict = {}
-PHASES = [(r"esptool|west flash|Writing at|Flashing", "Flashing firmware"),
-          (r"docker (save|load)|scp |rsync|Uploading|Transferring|Sending", "Uploading to Pi"),
-          (r"buildx|docker build|^#\d+ ", "Building image"),
-          (r"compose.*(up|start|restart)|Starting|Verif", "Starting / verifying")]
+PHASES = [
+    (r"esptool|west flash|Writing at|Flashing", "Flashing firmware"),
+    (
+        r"docker (save|load)|scp |rsync|Uploading|Transferring|Sending",
+        "Uploading to Pi",
+    ),
+    (r"buildx|docker build|^#\d+ ", "Building image"),
+    (r"compose.*(up|start|restart)|Starting|Verif", "Starting / verifying"),
+]
+
 
 def parse(j, line):
     for rx, name in PHASES:
         if re.search(rx, line):
-            if name != j["phase"]: j["phase"], j["pct"] = name, None
+            if name != j["phase"]:
+                j["phase"], j["pct"] = name, None
             break
-    if m := re.match(r"#(\d+) ", line):               # buildx plain progress
+    if m := re.match(r"#(\d+) ", line):  # buildx plain progress
         j["step_max"] = max(j.get("step_max", 0), int(m[1]))
         if " DONE" in line or " CACHED" in line:
             j["step_done"] = j.get("step_done", 0) + 1
         if j["phase"] == "Building image" and j["step_max"]:
             j["pct"] = min(99, round(100 * j.get("step_done", 0) / j["step_max"]))
-    elif m := re.search(r"(\d{1,3})(?:\.\d+)?\s?%", line):   # rsync / esptool / pv style
+    elif m := re.search(r"(\d{1,3})(?:\.\d+)?\s?%", line):  # rsync / esptool / pv style
         j["pct"] = min(100, int(m[1]))
+
 
 COMMANDS = {  # action -> (cwd key, argv builder)
     "buildx": ("ros2", lambda s: ["make", "setup-buildx"]),
-    "deploy": ("ros2", lambda s: ["make", "deploy", f"PI={s['host']}", f"PI_USER={s['user']}",
-                                  f"ROBOT_MODEL={s['model']}", f"REMOTE_DIR={s['remote_dir']}",
-                                  f"LIDAR_MODEL={s['lidar']}", f"MICROROS_TRANSPORT={s['transport']}",
-                                  f"MICROROS_UDP_PORT={s['udp_port']}", f"ROS_DOMAIN_ID={s['domain_id']}",
-                                  f"ENABLE_OAK={str(s['oak']).lower()}", f"OAK_CAMERA_MODE={s['oak_mode']}"]
-                                 + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
-                                 + [t for t in shlex.split(s["extra_make"]) if re.match(r"^[A-Z_]+=[\w./:@-]*$", t)]),
+    "deploy": (
+        "ros2",
+        lambda s: (
+            [
+                "make",
+                "deploy",
+                f"PI={s['host']}",
+                f"PI_USER={s['user']}",
+                f"ROBOT_MODEL={s['model']}",
+                f"REMOTE_DIR={s['remote_dir']}",
+                f"LIDAR_MODEL={s['lidar']}",
+                f"MICROROS_TRANSPORT={s['transport']}",
+                f"MICROROS_UDP_PORT={s['udp_port']}",
+                f"ROS_DOMAIN_ID={s['domain_id']}",
+                f"ENABLE_OAK={str(s['oak']).lower()}",
+                f"OAK_CAMERA_MODE={s['oak_mode']}",
+            ]
+            + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
+            + [
+                t
+                for t in shlex.split(s["extra_make"])
+                if re.match(r"^[A-Z_]+=[\w./:@-]*$", t)
+            ]
+        ),
+    ),
     "flash-usb": (".", lambda s: ["just", "zephyr-microros-rak"]),
-    "start": ("ros2", lambda s: ["make", "start", f"PI={s['host']}", f"PI_USER={s['user']}", f"REMOTE_DIR={s['remote_dir']}"]),
-    "stop": ("ros2", lambda s: ["make", "stop", f"PI={s['host']}", f"PI_USER={s['user']}", f"REMOTE_DIR={s['remote_dir']}"]),
-    "restart": ("ros2", lambda s: ["make", "restart", f"PI={s['host']}", f"PI_USER={s['user']}", f"REMOTE_DIR={s['remote_dir']}"]),
+    "start": (
+        "ros2",
+        lambda s: [
+            "make",
+            "start",
+            f"PI={s['host']}",
+            f"PI_USER={s['user']}",
+            f"REMOTE_DIR={s['remote_dir']}",
+        ],
+    ),
+    "stop": (
+        "ros2",
+        lambda s: [
+            "make",
+            "stop",
+            f"PI={s['host']}",
+            f"PI_USER={s['user']}",
+            f"REMOTE_DIR={s['remote_dir']}",
+        ],
+    ),
+    "restart": (
+        "ros2",
+        lambda s: [
+            "make",
+            "restart",
+            f"PI={s['host']}",
+            f"PI_USER={s['user']}",
+            f"REMOTE_DIR={s['remote_dir']}",
+        ],
+    ),
 }
 
+
 async def run_job(j, argv, cwd):
-    env = {**__import__("os").environ, "BUILDKIT_PROGRESS": "plain", "TERM": "dumb", "PYTHONUNBUFFERED": "1"}
+    env = {
+        **__import__("os").environ,
+        "BUILDKIT_PROGRESS": "plain",
+        "TERM": "dumb",
+        "PYTHONUNBUFFERED": "1",
+    }
     j["log"].append("$ " + " ".join(argv))
     try:
-        p = await asyncio.create_subprocess_exec(*argv, cwd=cwd, env=env, stdout=PIPE, stderr=STDOUT)
+        p = await asyncio.create_subprocess_exec(
+            *argv, cwd=cwd, env=env, stdout=PIPE, stderr=STDOUT
+        )
     except FileNotFoundError as e:
-        j["log"].append(f"ERROR: {e}"); j.update(done=True, rc=127); return
+        j["log"].append(f"ERROR: {e}")
+        j.update(done=True, rc=127)
+        return
     j["proc"], buf = p, ""
     while chunk := await p.stdout.read(4096):
         buf += chunk.decode(errors="replace")
         *lines, buf = re.split(r"[\r\n]", buf)
         for ln in filter(None, (x.rstrip() for x in lines)):
-            parse(j, ln); j["log"].append(ln)
-    j["rc"] = await p.wait(); j["done"] = True
-    if j["rc"] == 0: j["pct"], j["phase"] = 100, "Done"
+            parse(j, ln)
+            j["log"].append(ln)
+    j["rc"] = await p.wait()
+    j["done"] = True
+    if j["rc"] == 0:
+        j["pct"], j["phase"] = 100, "Done"
+
 
 @app.post("/api/run/{action}")
 async def run(action: str):
@@ -170,80 +317,116 @@ async def run(action: str):
         raise HTTPException(404)
     if any(not x["done"] for x in jobs.values()):
         raise HTTPException(409, "another job is still running")
-    s = load(); sub, build = COMMANDS[action]
-    cwd = Path(s["repo"]) / (sub if sub != "." else "")
+    s = load()
+    sub, build = COMMANDS[action]
+    cwd = repo_path(s["repo"]) / (sub if sub != "." else "")
     if not cwd.is_dir():
         raise HTTPException(400, f"directory not found: {cwd}")
-    try:
-        argv = build(s)
-    except ValueError as e:
-        raise HTTPException(400, f"invalid command settings: {e}") from e
     jid = uuid.uuid4().hex[:8]
-    jobs[jid] = dict(log=[], pct=None, phase="Starting", done=False, rc=None, action=action, t=time.time())
-    asyncio.create_task(run_job(jobs[jid], argv, str(cwd)))
+    jobs[jid] = {
+        "log": [],
+        "pct": None,
+        "phase": "Starting",
+        "done": False,
+        "rc": None,
+        "action": action,
+        "t": time.time(),
+    }
+    asyncio.create_task(run_job(jobs[jid], build(s), str(cwd)))
     return {"id": jid}
+
 
 @app.post("/api/jobs/{jid}/cancel")
 async def cancel(jid: str):
     p = jobs.get(jid, {}).get("proc")
-    if p and p.returncode is None: p.terminate()
+    if p and p.returncode is None:
+        p.terminate()
     return {"ok": True}
+
 
 @app.get("/api/jobs/{jid}/stream")
 async def stream(jid: str):
     j = jobs.get(jid) or (_ for _ in ()).throw(HTTPException(404))
+
     async def gen():
         i = 0
         while True:
             while i < len(j["log"]):
-                yield f"data: {json.dumps({'l': j['log'][i]})}\n\n"; i += 1
+                yield f"data: {json.dumps({'l': j['log'][i]})}\n\n"
+                i += 1
             yield f"event: st\ndata: {json.dumps({k: j[k] for k in ('pct', 'phase', 'done', 'rc')})}\n\n"
-            if j["done"] and i >= len(j["log"]): return
-            await asyncio.sleep(.3)
+            if j["done"] and i >= len(j["log"]):
+                return
+            await asyncio.sleep(0.3)
+
     return StreamingResponse(gen(), media_type="text/event-stream")
 
+
 # ---------------------------------------------------------------- firmware local.conf
-LINE = re.compile(r'^(CONFIG_\w+)=(.*)$')
+LINE = re.compile(r"^(CONFIG_\w+)=(.*)$")
+
 
 def parse_conf(path: Path):
     items, comment = [], []
     for ln in path.read_text().splitlines():
         if m := LINE.match(ln.strip()):
-            v = m[2].strip(); q = v.startswith('"')
-            items.append(dict(key=m[1], value=v.strip('"'), quoted=q, comment="\n".join(comment)))
+            v = m[2].strip()
+            q = v.startswith('"')
+            items.append(
+                {
+                    "key": m[1],
+                    "value": v.strip('"'),
+                    "quoted": q,
+                    "comment": "\n".join(comment),
+                }
+            )
             comment = []
         elif ln.strip().startswith("#") and not set(ln.strip()) <= set("#─ "):
             comment.append(ln.strip().lstrip("# ").strip())
-        elif not ln.strip(): comment = []
+        elif not ln.strip():
+            comment = []
     return items
+
 
 @app.get("/api/localconf")
 def get_conf():
-    d = Path(load()["fw_dir"]); ex, cur = d / "local.conf.example", d / "local.conf"
-    if not ex.exists(): raise HTTPException(404, f"template not found: {ex}")
+    d = repo_path(load()["fw_dir"])
+    ex, cur = d / "local.conf.example", d / "local.conf"
+    if not ex.exists():
+        raise HTTPException(404, f"template not found: {ex}")
     items = parse_conf(ex)
     if cur.exists():
         have = {i["key"]: i for i in parse_conf(cur)}
         for it in items:
-            if it["key"] in have: it["value"] = have[it["key"]]["value"]
+            if it["key"] in have:
+                it["value"] = have[it["key"]]["value"]
         items += [i for k, i in have.items() if k not in {x["key"] for x in items}]
-    return dict(path=str(cur), exists=cur.exists(), items=items)
+    return {"path": str(cur), "exists": cur.exists(), "items": items}
+
 
 @app.put("/api/localconf")
 async def put_conf(body: dict):
-    d = Path(load()["fw_dir"]); cur = d / "local.conf"
-    if not d.is_dir(): raise HTTPException(400, f"directory not found: {d}")
+    d = repo_path(load()["fw_dir"])
+    cur = d / "local.conf"
+    if not d.is_dir():
+        raise HTTPException(400, f"directory not found: {d}")
     out = ["# Generated by Astro control UI. Git-ignored; do not commit.", ""]
     for it in body["items"]:
         k, v = it["key"], str(it["value"])
         if not re.match(r"^CONFIG_\w+$", k) or re.search(r'["\n\r]', v):
             raise HTTPException(400, f"invalid entry {k}")
         out += [f"# {c}" for c in it.get("comment", "").splitlines() if c]
-        out.append(f'{k}="{v}"' if it.get("quoted", True) else f"{k}={v}"); out.append("")
-    if cur.exists(): cur.replace(d / "local.conf.bak")
+        out.append(f'{k}="{v}"' if it.get("quoted", True) else f"{k}={v}")
+        out.append("")
+    if cur.exists():
+        cur.replace(d / "local.conf.bak")
     cur.write_text("\n".join(out))
-    p = await asyncio.create_subprocess_exec("git", "check-ignore", "-q", str(cur), cwd=d, stdout=PIPE, stderr=PIPE)
-    return dict(path=str(cur), gitignored=(await p.wait()) == 0)
+    p = await asyncio.create_subprocess_exec(
+        "git", "check-ignore", "-q", str(cur), cwd=d, stdout=PIPE, stderr=PIPE
+    )
+    return {"path": str(cur), "gitignored": (await p.wait()) == 0}
+
 
 @app.get("/")
-def index(): return FileResponse(ROOT / "static/index.html")
+def index():
+    return FileResponse(ROOT / "static/index.html")
