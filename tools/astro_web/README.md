@@ -29,8 +29,7 @@ The same console includes a dedicated camera workflow:
   an image topic in the browser.
 - **Firmware configuration**: edit values from
   `firmware/zephyr/app_microros_node/local.conf.example` and write the ignored
-  `local.conf` at
-  `/projects/github_repos/astro/firmware/zephyr/app_microros_node/local.conf`.
+  `local.conf` in the configured repository's firmware application directory.
   Existing files are backed up to `local.conf.bak`.
 
 ## Start the console
@@ -59,6 +58,10 @@ The host needs:
 
 Open **Deploy**, enter the robot host/IP and SSH user, choose the robot model,
 then review the transport, ports, ROS domain, sensors, and repository paths.
+The repository path `.` automatically selects the checkout containing the
+running webapp, regardless of its mount location. The firmware app path is
+relative to that repository by default; absolute paths can be used to select
+another location. These paths must be accessible to the webapp process.
 Select **Also flash Zephyr firmware** when the deployment should include the
 firmware step. Click **Save profile** before running an action.
 
