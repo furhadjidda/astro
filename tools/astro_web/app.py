@@ -50,6 +50,17 @@ def load():
     return s
 
 
+def configured_repo(settings: dict) -> Path:
+    return repo_path(str(settings["repo"]))
+
+
+def firmware_path(settings: dict) -> Path:
+    value = Path(str(settings["fw_dir"]))
+    if value.is_absolute():
+        return value
+    return configured_repo(settings) / value
+
+
 @app.get("/api/settings")
 def get_settings():
     return load()
@@ -319,7 +330,7 @@ async def run(action: str):
         raise HTTPException(409, "another job is still running")
     s = load()
     sub, build = COMMANDS[action]
-    cwd = repo_path(s["repo"]) / (sub if sub != "." else "")
+    cwd = configured_repo(s) / (sub if sub != "." else "")
     if not cwd.is_dir():
         raise HTTPException(400, f"directory not found: {cwd}")
     jid = uuid.uuid4().hex[:8]
@@ -390,7 +401,7 @@ def parse_conf(path: Path):
 
 @app.get("/api/localconf")
 def get_conf():
-    d = repo_path(load()["fw_dir"])
+    d = firmware_path(load())
     ex, cur = d / "local.conf.example", d / "local.conf"
     if not ex.exists():
         raise HTTPException(404, f"template not found: {ex}")
@@ -406,7 +417,7 @@ def get_conf():
 
 @app.put("/api/localconf")
 async def put_conf(body: dict):
-    d = repo_path(load()["fw_dir"])
+    d = firmware_path(load())
     cur = d / "local.conf"
     if not d.is_dir():
         raise HTTPException(400, f"directory not found: {d}")
