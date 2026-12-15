@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1.7
+ARG ROS_BASE=ros:jazzy-ros-base-noble
+ARG BUILD_JOBS=16
+ARG PARALLEL_WORKERS=16
+
+FROM ${ROS_BASE}
+ARG BUILD_JOBS
+ARG PARALLEL_WORKERS
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive \
+    CCACHE_DIR=/root/.ccache \
+    CMAKE_C_COMPILER_LAUNCHER=ccache \
+    CMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake git ccache python3-colcon-common-extensions \
+      python3-rosdep libusb-1.0-0-dev libudev-dev \
+      python3-vcstool \
+      ros-jazzy-depthai-ros-v3 ros-jazzy-realsense2-camera \
+      ros-jazzy-realsense2-camera-msgs \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN if [ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]; then rosdep init; fi \
+    && rosdep update --rosdistro jazzy
+
+WORKDIR /ws
+COPY astro.repos /ws/astro.repos
+RUN mkdir -p src && vcs import < astro.repos
+
+RUN --mount=type=cache,target=/root/.ccache \
+    apt-get update \
+    && rosdep install --from-paths src --ignore-src -y \
+      --skip-keys "micro_ros_agent" \
+    && source /opt/ros/jazzy/setup.bash \
+    && MAKEFLAGS="-j${BUILD_JOBS}" colcon build --merge-install \
+      --packages-select micro_ros_agent --parallel-workers "${PARALLEL_WORKERS}" \
+      --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+      "-DOPENSSL_CRYPTO_LIBRARY=/usr/lib/$(g++ -print-multiarch)/libcrypto.so" \
+      "-DOPENSSL_SSL_LIBRARY=/usr/lib/$(g++ -print-multiarch)/libssl.so" \
+    && MAKEFLAGS="-j${BUILD_JOBS}" colcon build --merge-install \
+      --parallel-workers "${PARALLEL_WORKERS}" --packages-skip-build-finished \
+      --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+    && rm -rf /var/lib/apt/lists/*

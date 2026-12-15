@@ -1,6 +1,6 @@
 {
-  "repo": "/projects/github_repos/astro",
-  "fw_dir": "/projects/github_repos/astro/firmware/zephyr/app_microros_node",
+  "repo": ".",
+  "fw_dir": "firmware/zephyr/app_microros_node",
   "host": "10.0.0.27",
   "user": "astro",
   "model": "burger",

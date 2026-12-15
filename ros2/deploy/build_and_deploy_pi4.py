@@ -319,10 +319,7 @@ def main() -> int:
 
     # Keys to skip during rosdep install:
     #   micro_ros_agent   – built separately for Zephyr, not in rosdep index
-    #   librealsense2     – installed from Intel's apt repo in the Dockerfile;
-    #                       rosdep maps this to ros-jazzy-librealsense2 which
-    #                       does not exist as an apt package
-    rosdep_skip_keys = "micro_ros_agent librealsense2"
+    rosdep_skip_keys = "micro_ros_agent"
 
     colcon_cmd: list[str] = [
         "colcon",

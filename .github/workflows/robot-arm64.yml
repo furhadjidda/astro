@@ -8,10 +8,12 @@ on:
 
 permissions:
   contents: read
+  actions: write
   packages: write
 
 jobs:
-  build:
+  dependencies:
+    if: github.event_name == 'push'
     runs-on: ubuntu-22.04
     timeout-minutes: 180
     steps:
@@ -21,15 +23,71 @@ jobs:
       - name: Set up ARM64 emulation
         uses: docker/setup-qemu-action@v3
         with:
-          image: tonistiigi/binfmt:qemu-v9.2.2
           platforms: arm64
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish dependency image
+        working-directory: ros2
+        env:
+          BUILDKIT_PROGRESS: plain
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          docker buildx build \
+            --platform linux/arm64 \
+            --push \
+            --cache-from type=gha,scope=robot-arm64-dependencies \
+            --cache-to type=gha,mode=max,scope=robot-arm64-dependencies,ignore-error=true \
+            --build-arg BUILD_JOBS=4 \
+            --build-arg PARALLEL_WORKERS=4 \
+            -t "ghcr.io/${owner}/astro:jazzy-arm64-dependencies" \
+            -f Dockerfile.dependencies \
+            .
+
+  build:
+    needs: dependencies
+    if: always() && needs.dependencies.result != 'failure'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up ARM64 emulation
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR for dependency image
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build ARM64 image
         working-directory: ros2
-        run: make build
+        env:
+          BUILDKIT_PROGRESS: plain
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          make build \
+            BUILD_JOBS=4 \
+            PARALLEL_WORKERS=4 \
+            DEPENDENCY_IMAGE="ghcr.io/${owner}/astro:jazzy-arm64-dependencies" \
+            CACHE_FROM='type=gha,scope=robot-arm64' \
+            CACHE_TO='type=gha,mode=max,scope=robot-arm64,ignore-error=true'
 
       - name: Check image and ROS packages
         shell: bash

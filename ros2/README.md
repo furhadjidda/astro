@@ -41,23 +41,85 @@ section states otherwise.
 
 ### Ubuntu 24.04 host development environment
 
-Jazzy is supported on Ubuntu 24.04, not the Ubuntu 22.04 host OS. Use a
-Ubuntu 24.04 distrobox for interactive ROS development while keeping Docker
-and Buildx on the host for ARM64 image builds:
+Jazzy is supported on Ubuntu 24.04, not the Ubuntu 22.04 host OS. Install
+[Distrobox](https://distrobox.it/) and a supported container engine on the
+host, then run this once from `astro/ros2/`:
 
 ```bash
-distrobox create --name astro-jazzy --image ubuntu:24.04
-distrobox enter astro-jazzy
-sudo apt update
-sudo apt install -y curl git build-essential python3-vcstool python3-rosdep \
-  python3-colcon-common-extensions just
+bash scripts/setup-distrobox.sh
 ```
 
-Install ROS 2 Jazzy in the distrobox using the
-[official Ubuntu 24.04 instructions](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html),
-then build from the repository with `source /opt/ros/jazzy/setup.bash`.
-Keep Docker access available inside the distrobox, or run image/deployment
-commands from the Ubuntu 22.04 host shell.
+The script creates `astro-jazzy` from the official Ubuntu 24.04-based
+`ros:jazzy-ros-base-noble` image, installs tools and ROS packages, imports the
+repositories in `astro.repos`, and installs their rosdep dependencies. It
+needs network access and container-engine access. Distrobox initialization and
+package installation need privilege escalation; `sudo -A` requires a
+configured askpass helper if the container does not provide passwordless sudo.
+For another name, pass it as the script's only argument. The script refuses to
+modify an existing container. If setup fails after creation, inspect the output
+and finish the steps below in that container or remove it manually before
+retrying.
+
+Enter the container and build from a fresh shell, without a Zephyr virtual
+environment or an older ROS overlay sourced:
+
+```bash
+distrobox enter astro-jazzy
+# Distrobox starts in the workspace directory used above.
+source /opt/ros/jazzy/setup.bash
+colcon build --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
+source install/setup.bash
+```
+
+The explicit Python path prevents a host or virtual-environment Python from
+being selected instead of the distrobox's ROS-compatible system Python. The
+script does not build the workspace. Keep Docker access available inside the
+distrobox, or run image/deployment commands from the host.
+
+The packages installed to resolve the build failures in the original distrobox
+were `ros-jazzy-micro-ros-msgs`, `ros-jazzy-turtlebot3-msgs`,
+`ros-jazzy-diagnostic-updater`, and `ros-jazzy-librealsense2`. Apt also
+installed `libegl1-mesa-dev`, `libglfw3`, and `libglfw3-dev` as dependencies
+of the RealSense SDK. The setup script installs these ROS packages alongside
+the other workspace dependencies. To use the repository's `just` recipes,
+install a current version of [just](https://github.com/casey/just#installation)
+separately; Ubuntu 24.04's packaged version is too old for this justfile.
+
+For an existing distrobox, or to finish an interrupted setup, install the
+packages and import the repositories:
+
+```bash
+cd /path/to/astro/ros2
+sudo -A apt-get update
+sudo -A apt-get install -y \
+  build-essential cmake git libssl-dev libudev-dev libusb-1.0-0-dev \
+  libyaml-dev python3-catkin-pkg python3-colcon-common-extensions \
+  python3-rosdep python3-vcstool \
+  ros-jazzy-depthai-ros-v3 ros-jazzy-diagnostic-updater \
+  ros-jazzy-librealsense2 ros-jazzy-micro-ros-msgs \
+  ros-jazzy-realsense2-camera ros-jazzy-turtlebot3-msgs
+vcs import --skip-existing . < astro.repos
+git -C src/external/micro-ROS-Agent status -sb
+```
+
+Existing checkouts are not switched by `--skip-existing`. The agent must use
+the `jazzy` branch: preserve any local changes, then run
+`git -C src/external/micro-ROS-Agent fetch origin` and
+`git -C src/external/micro-ROS-Agent switch jazzy`. If it was previously built
+on Humble, remove only its generated `build/micro_ros_agent` and
+`install/micro_ros_agent` directories before rebuilding. To finish dependency
+installation:
+
+```bash
+# Only if /etc/ros/rosdep/sources.list.d/20-default.list is absent:
+sudo -A rosdep init
+rosdep update
+source /opt/ros/jazzy/setup.bash
+sudo -A env "ROS_HOME=${ROS_HOME:-$HOME/.ros}" \
+  ROS_DISTRO=jazzy ROS_VERSION=2 ROS_PYTHON_VERSION=3 \
+  rosdep install --from-paths src --ignore-src --rosdistro jazzy \
+  --as-root apt:false -r -y
+```
 
 ### Zephyr 4.4 firmware build environment
 
@@ -118,8 +180,7 @@ activated**, keeping the host ROS 2 installation's Python environment.
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-just ros2-deps
-just ros2
+colcon build --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
 source install/setup.bash
 colcon test --event-handlers console_direct+
 colcon test-result --verbose
@@ -130,6 +191,83 @@ Build the Pi image, without starting the robot:
 ```bash
 make build
 ```
+
+The image uses a reusable dependency image containing the compiled micro-ROS
+Agent and external ROS packages. Build that image locally the first time, or
+pull the published GHCR image used by CI:
+
+```bash
+make build-dependencies \
+  BUILDER=default \
+  BUILD_JOBS=4 \
+  PARALLEL_WORKERS=4
+make build BUILDER=default
+```
+
+The Makefile derives the GHCR owner from the Git remote and sets the default
+dependency image to
+`ghcr.io/<owner>/astro:jazzy-arm64-dependencies`. Therefore, once the image
+has been published, the normal build command is simply:
+
+```bash
+docker pull ghcr.io/<owner>/astro:jazzy-arm64-dependencies
+make build
+```
+
+`BUILDER=default` is needed when consuming a locally loaded image with
+Docker's default Buildx driver. The CI workflow uses its setup-buildx
+container builder and consumes the published GHCR image.
+
+To publish a locally built dependency image:
+
+```bash
+docker login ghcr.io
+make publish-dependencies BUILDER=default
+```
+
+The published tag is the same one used by CI. Do not use `make clean` to
+remove it; that target removes only the final application image. Rebuild and
+republish the dependency image when
+[Dockerfile.dependencies](Dockerfile.dependencies), `astro.repos`, the ROS
+distribution, system dependencies, or external repository versions change:
+
+```bash
+make publish-dependencies \
+  BUILDER=default \
+  BUILD_JOBS=4 \
+  PARALLEL_WORKERS=4
+```
+
+For ordinary changes under `src/`, use only:
+
+```bash
+make build
+make deploy PI=pi.local PI_USER=ubuntu
+```
+
+The `main` branch CI workflow also rebuilds and publishes the dependency image
+before building the application image. Pull requests consume the published
+dependency image and do not rebuild the external workspace.
+
+To remove generated native ROS 2 artifacts and the local Docker image before
+rebuilding:
+
+```bash
+make clean
+make build
+```
+
+`make clean` removes `build/`, `install/`, and `log/` from the native workspace.
+It does not remove Docker BuildKit's shared cache. To force Docker to rebuild
+all image layers, including external dependencies, also run:
+
+```bash
+make clean clean-docker-cache
+make build
+```
+
+`clean-docker-cache` removes all unused BuildKit cache for the selected Docker
+builder, which can affect other Docker projects on the host.
 
 To test hardware-independent launch arguments and nodes, source the native
 workspace and use `ros2 launch` only for packages that do not require robot
@@ -412,6 +550,8 @@ Run from `ros2/` on the development host:
 | Task | Command |
 |---|---|
 | Set up ARM64 emulation | `make setup-buildx` |
+| Build dependency image | `make build-dependencies` |
+| Publish dependency image | `make publish-dependencies BUILDER=default` |
 | Build ARM64 image | `make build` |
 | Deploy to Pi | `make deploy PI=pi.local PI_USER=ubuntu` |
 | Follow logs | `make logs PI=pi.local PI_USER=ubuntu` |
