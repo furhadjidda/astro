@@ -147,11 +147,12 @@ distrobox described in [the ROS 2 setup guide](ros2/README.md):
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-just ros2-deps
-just ros2
-source ros2/install/setup.bash
+cd ros2
+colcon build --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
+source install/setup.bash
 colcon test --event-handlers console_direct+
 colcon test-result --verbose
+cd ..
 ```
 
 Build the primary Zephyr firmware:

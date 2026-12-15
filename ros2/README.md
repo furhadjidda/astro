@@ -41,23 +41,85 @@ section states otherwise.
 
 ### Ubuntu 24.04 host development environment
 
-Jazzy is supported on Ubuntu 24.04, not the Ubuntu 22.04 host OS. Use a
-Ubuntu 24.04 distrobox for interactive ROS development while keeping Docker
-and Buildx on the host for ARM64 image builds:
+Jazzy is supported on Ubuntu 24.04, not the Ubuntu 22.04 host OS. Install
+[Distrobox](https://distrobox.it/) and a supported container engine on the
+host, then run this once from `astro/ros2/`:
 
 ```bash
-distrobox create --name astro-jazzy --image ubuntu:24.04
-distrobox enter astro-jazzy
-sudo apt update
-sudo apt install -y curl git build-essential python3-vcstool python3-rosdep \
-  python3-colcon-common-extensions just
+bash scripts/setup-distrobox.sh
 ```
 
-Install ROS 2 Jazzy in the distrobox using the
-[official Ubuntu 24.04 instructions](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html),
-then build from the repository with `source /opt/ros/jazzy/setup.bash`.
-Keep Docker access available inside the distrobox, or run image/deployment
-commands from the Ubuntu 22.04 host shell.
+The script creates `astro-jazzy` from the official Ubuntu 24.04-based
+`ros:jazzy-ros-base-noble` image, installs tools and ROS packages, imports the
+repositories in `astro.repos`, and installs their rosdep dependencies. It
+needs network access and container-engine access. Distrobox initialization and
+package installation need privilege escalation; `sudo -A` requires a
+configured askpass helper if the container does not provide passwordless sudo.
+For another name, pass it as the script's only argument. The script refuses to
+modify an existing container. If setup fails after creation, inspect the output
+and finish the steps below in that container or remove it manually before
+retrying.
+
+Enter the container and build from a fresh shell, without a Zephyr virtual
+environment or an older ROS overlay sourced:
+
+```bash
+distrobox enter astro-jazzy
+# Distrobox starts in the workspace directory used above.
+source /opt/ros/jazzy/setup.bash
+colcon build --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
+source install/setup.bash
+```
+
+The explicit Python path prevents a host or virtual-environment Python from
+being selected instead of the distrobox's ROS-compatible system Python. The
+script does not build the workspace. Keep Docker access available inside the
+distrobox, or run image/deployment commands from the host.
+
+The packages installed to resolve the build failures in the original distrobox
+were `ros-jazzy-micro-ros-msgs`, `ros-jazzy-turtlebot3-msgs`,
+`ros-jazzy-diagnostic-updater`, and `ros-jazzy-librealsense2`. Apt also
+installed `libegl1-mesa-dev`, `libglfw3`, and `libglfw3-dev` as dependencies
+of the RealSense SDK. The setup script installs these ROS packages alongside
+the other workspace dependencies. To use the repository's `just` recipes,
+install a current version of [just](https://github.com/casey/just#installation)
+separately; Ubuntu 24.04's packaged version is too old for this justfile.
+
+For an existing distrobox, or to finish an interrupted setup, install the
+packages and import the repositories:
+
+```bash
+cd /path/to/astro/ros2
+sudo -A apt-get update
+sudo -A apt-get install -y \
+  build-essential cmake git libssl-dev libudev-dev libusb-1.0-0-dev \
+  libyaml-dev python3-catkin-pkg python3-colcon-common-extensions \
+  python3-rosdep python3-vcstool \
+  ros-jazzy-depthai-ros-v3 ros-jazzy-diagnostic-updater \
+  ros-jazzy-librealsense2 ros-jazzy-micro-ros-msgs \
+  ros-jazzy-realsense2-camera ros-jazzy-turtlebot3-msgs
+vcs import --skip-existing . < astro.repos
+git -C src/external/micro-ROS-Agent status -sb
+```
+
+Existing checkouts are not switched by `--skip-existing`. The agent must use
+the `jazzy` branch: preserve any local changes, then run
+`git -C src/external/micro-ROS-Agent fetch origin` and
+`git -C src/external/micro-ROS-Agent switch jazzy`. If it was previously built
+on Humble, remove only its generated `build/micro_ros_agent` and
+`install/micro_ros_agent` directories before rebuilding. To finish dependency
+installation:
+
+```bash
+# Only if /etc/ros/rosdep/sources.list.d/20-default.list is absent:
+sudo -A rosdep init
+rosdep update
+source /opt/ros/jazzy/setup.bash
+sudo -A env "ROS_HOME=${ROS_HOME:-$HOME/.ros}" \
+  ROS_DISTRO=jazzy ROS_VERSION=2 ROS_PYTHON_VERSION=3 \
+  rosdep install --from-paths src --ignore-src --rosdistro jazzy \
+  --as-root apt:false -r -y
+```
 
 ### Zephyr 4.4 firmware build environment
 
@@ -118,8 +180,7 @@ activated**, keeping the host ROS 2 installation's Python environment.
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-just ros2-deps
-just ros2
+colcon build --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
 source install/setup.bash
 colcon test --event-handlers console_direct+
 colcon test-result --verbose
