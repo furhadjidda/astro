@@ -1,6 +1,6 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
-from launch_ros.actions import Node
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch_ros.actions import Node, PushRosNamespace
 from launch.substitutions import (
     LaunchConfiguration,
     PathJoinSubstitution,
@@ -18,6 +18,11 @@ def generate_launch_description():
     if robot_model not in ("burger", "waffle"):
         raise ValueError(f"Unsupported robot model: {robot_model}")
 
+    robot_namespace = LaunchConfiguration(
+        "robot_namespace",
+        default=os.environ.get("ASTRO_ROBOT_NAMESPACE", "robot1"),
+    )
+    frame_prefix = PythonExpression(["'", robot_namespace, "/'"])
     lidar_model = LaunchConfiguration("lidar_model", default="c1")
     channel_type = LaunchConfiguration("channel_type", default="serial")
     serial_port = LaunchConfiguration("serial_port", default="/dev/rplidar")
@@ -27,7 +32,10 @@ def generate_launch_description():
             ["{'a1': '115200', 'c1': '460800'}['", lidar_model, "']"]
         ),
     )
-    frame_id = LaunchConfiguration("frame_id", default="laser")
+    frame_id = LaunchConfiguration(
+        "frame_id",
+        default=PythonExpression(["'", robot_namespace, "/laser'"]),
+    )
     inverted = LaunchConfiguration("inverted", default="false")
     angle_compensate = LaunchConfiguration("angle_compensate", default="true")
     scan_mode = LaunchConfiguration(
@@ -55,6 +63,13 @@ def generate_launch_description():
     }
 
     ld = LaunchDescription()
+    ld.add_action(
+        DeclareLaunchArgument(
+            "robot_namespace",
+            default_value=robot_namespace,
+            description="Namespace and TF prefix for this robot",
+        )
+    )
 
     # Declare launch arguments for each node
     for arg_name, default_value in node_configs.items():
@@ -70,7 +85,11 @@ def generate_launch_description():
     )
     oak_args = [
         ("oak_name", "oak", "OAK camera node and TF prefix"),
-        ("oak_parent_frame", "base_link", "Parent TF frame for the OAK camera"),
+        (
+            "oak_parent_frame",
+            PythonExpression(["'", robot_namespace, "/base_link'"]),
+            "Parent TF frame for the OAK camera",
+        ),
         ("oak_cam_pos_x", "0.0", "Camera mount X position in metres"),
         ("oak_cam_pos_y", "0.0", "Camera mount Y position in metres"),
         ("oak_cam_pos_z", "0.0", "Camera mount Z position in metres"),
@@ -190,33 +209,51 @@ def generate_launch_description():
     odometry_tf2_broadcaster = Node(
         package="astro_odometry_tf_broadcaster",
         executable="odometry_tf_broadcaster",
+        parameters=[{"frame_prefix": frame_prefix}],
     )
     base_link_to_base_footprint = Node(
         package="tf2_ros",
         executable="static_transform_publisher",
-        arguments=["0", "0", "0", "0", "0", "0", "base_link", "base_footprint"],
+        arguments=[
+            "0", "0", "0", "0", "0", "0",
+            PythonExpression(["'", robot_namespace, "/base_link'"]),
+            PythonExpression(["'", robot_namespace, "/base_footprint'"]),
+        ],
     )
     base_link_to_imu_link = Node(
         package="tf2_ros",
         executable="static_transform_publisher",
-        arguments=["0", "0", "0", "0", "3.1416", "0", "base_link", "imu_link"],
+        arguments=[
+            "0", "0", "0", "0", "3.1416", "0",
+            PythonExpression(["'", robot_namespace, "/base_link'"]),
+            PythonExpression(["'", robot_namespace, "/imu_link'"]),
+        ],
     )
     base_link_to_laser_link = Node(
         package="tf2_ros",
         executable="static_transform_publisher",
-        arguments=["0", "0", "0", "0", "0", "1", "0", "base_link", "laser"],
+        arguments=[
+            "0", "0", "0", "0", "0", "1", "0",
+            PythonExpression(["'", robot_namespace, "/base_link'"]),
+            PythonExpression(["'", robot_namespace, "/laser'"]),
+        ],
     )
 
     base_link_to_camera_link = Node(
         package="tf2_ros",
         executable="static_transform_publisher",
-        arguments=["0", "0", "0", "0", "0", "0", "base_link", "camera_link"],
+        arguments=[
+            "0", "0", "0", "0", "0", "0",
+            PythonExpression(["'", robot_namespace, "/base_link'"]),
+            PythonExpression(["'", robot_namespace, "/camera_link'"]),
+        ],
     )
     astro_odom_publisher = Node(
         package="astro_dynamixel_odometry",
         executable="astro_ros_odometry",
         name="astro_ros_odometry",
         parameters=[
+            {"frame_prefix": frame_prefix},
             PathJoinSubstitution(
                 [
                     FindPackageShare("astro_dynamixel_odometry"),
@@ -250,7 +287,13 @@ def generate_launch_description():
         executable="robot_state_publisher",
         name="robot_state_publisher",
         output="screen",
-        parameters=[{"use_sim_time": use_sim_time, "robot_description": robot_desc}],
+        parameters=[
+            {
+                "use_sim_time": use_sim_time,
+                "robot_description": robot_desc,
+                "frame_prefix": frame_prefix,
+            }
+        ],
         arguments=[urdf],
     )
     joint_state_publisher = Node(
@@ -325,20 +368,27 @@ def generate_launch_description():
         output="screen",
     )
 
-    ld.add_action(realsense_launch)
-    ld.add_action(oak_launch)
-    ld.add_action(microros_serial_node)
-    ld.add_action(microros_udp_node)
-    ld.add_action(odometry_tf2_broadcaster)
-    ld.add_action(base_link_to_base_footprint)
-    ld.add_action(base_link_to_imu_link)
-    ld.add_action(base_link_to_laser_link)
-    ld.add_action(base_link_to_camera_link)
-    ld.add_action(astro_odom_publisher)
-    ld.add_action(lidar_node)
-    ld.add_action(robot_state_publisher)
-    ld.add_action(joint_state_publisher)
-    ld.add_action(ros_time_publisher)
-    ld.add_action(astro_sensor_publisher)
+    ld.add_action(
+        GroupAction(
+            actions=[
+                PushRosNamespace(robot_namespace),
+                realsense_launch,
+                oak_launch,
+                microros_serial_node,
+                microros_udp_node,
+                odometry_tf2_broadcaster,
+                base_link_to_base_footprint,
+                base_link_to_imu_link,
+                base_link_to_laser_link,
+                base_link_to_camera_link,
+                astro_odom_publisher,
+                lidar_node,
+                robot_state_publisher,
+                joint_state_publisher,
+                ros_time_publisher,
+                astro_sensor_publisher,
+            ]
+        )
+    )
 
     return ld

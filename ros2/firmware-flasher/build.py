@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -125,11 +126,15 @@ def main() -> None:
     parser.add_argument("--build-id", required=True)
     parser.add_argument("--image", required=True)
     parser.add_argument("--udp-port", default="8888")
+    parser.add_argument("--namespace", default="robot1")
     args = parser.parse_args()
     if not args.udp_port.isdecimal() or not 1 <= int(args.udp_port) <= 65535:
         parser.error("--udp-port must be between 1 and 65535")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", args.namespace):
+        parser.error("--namespace must start with a letter and contain only letters, numbers, or underscores")
     env = os.environ.copy()
     env["ASTRO_FIRMWARE_BUILD_ID"] = args.build_id
+    env["ASTRO_ROBOT_NAMESPACE"] = args.namespace
     subprocess.run(["just", "zephyr", "app_microros_node", "rak"], cwd=ROOT, env=env, check=True)
     with tempfile.TemporaryDirectory(prefix="astro-flasher-") as temp:
         context = Path(temp)

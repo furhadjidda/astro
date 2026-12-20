@@ -8,24 +8,27 @@ from nav_msgs.msg import Odometry
 class SensorSynchronization(Node):
     def __init__(self):
         super().__init__("sensor_sync_node")
+        self.frame_prefix = self.get_namespace().strip("/")
+        if self.frame_prefix:
+            self.frame_prefix += "/"
 
         # Subscribers
         self.imu_subscriber = self.create_subscription(
-            Imu, "/bno055_imu_raw", self.imu_callback, 10
+            Imu, "bno055_imu_raw", self.imu_callback, 10
         )
         self.laser_subscriber = self.create_subscription(
-            NavSatFix, "/ublox_gnss_raw", self.gnss_callback, 10
+            NavSatFix, "ublox_gnss_raw", self.gnss_callback, 10
         )
         # Subscriber for Odometry messages (odom frame)
         self.odom_subscriber = self.create_subscription(
-            Odometry, "/odom_raw", self.odom_callback, 10
+            Odometry, "odom_raw", self.odom_callback, 10
         )
 
         # Publishers
-        self.imu_raw_publisher = self.create_publisher(Imu, "/imu/data_raw", 10)
-        self.imu_publisher = self.create_publisher(Imu, "/imu", 10)
-        self.gnss_publisher = self.create_publisher(NavSatFix, "/gnss", 10)
-        self.synchronized_odom_publisher = self.create_publisher(Odometry, "/odom", 10)
+        self.imu_raw_publisher = self.create_publisher(Imu, "imu/data_raw", 10)
+        self.imu_publisher = self.create_publisher(Imu, "imu", 10)
+        self.gnss_publisher = self.create_publisher(NavSatFix, "gnss", 10)
+        self.synchronized_odom_publisher = self.create_publisher(Odometry, "odom", 10)
 
         self.alpha = 0.1  # Smoothing factor (0 < alpha <= 1)
         self.filtered_angular_velocity = None
@@ -41,7 +44,7 @@ class SensorSynchronization(Node):
 
         imu_out = Imu()
         imu_out.header.stamp = now
-        imu_out.header.frame_id = "imu_link"
+        imu_out.header.frame_id = f"{self.frame_prefix}imu_link"
         imu_out.orientation = msg.orientation
         imu_out.angular_velocity = smoothed_angular_velocity
         imu_out.linear_acceleration = smoothed_linear_acceleration
@@ -53,8 +56,8 @@ class SensorSynchronization(Node):
 
         odom_out = Odometry()
         odom_out.header.stamp = now
-        odom_out.header.frame_id = "odom"
-        odom_out.child_frame_id = "base_link"
+        odom_out.header.frame_id = f"{self.frame_prefix}odom"
+        odom_out.child_frame_id = f"{self.frame_prefix}base_link"
         odom_out.pose = msg.pose
         odom_out.twist = msg.twist
         self.synchronized_odom_publisher.publish(odom_out)

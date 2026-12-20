@@ -66,10 +66,13 @@ class RobotModelTest(unittest.TestCase):
             "launch.actions": module(
                 "launch.actions",
                 DeclareLaunchArgument=Action,
+                GroupAction=Action,
                 IncludeLaunchDescription=Action,
             ),
             "launch_ros": module("launch_ros"),
-            "launch_ros.actions": module("launch_ros.actions", Node=Action),
+            "launch_ros.actions": module(
+                "launch_ros.actions", Node=Action, PushRosNamespace=Action
+            ),
             "launch_ros.substitutions": module("launch_ros.substitutions", FindPackageShare=Action),
             "launch.substitutions": module(
                 "launch.substitutions",
@@ -98,6 +101,15 @@ class RobotModelTest(unittest.TestCase):
         spec.loader.exec_module(launch)
         return launch
 
+    @staticmethod
+    def actions(description):
+        result = []
+        for action in description.actions:
+            result.append(action)
+            if isinstance(action, Action):
+                result.extend(action.kwargs.get("actions", []))
+        return result
+
     def test_selected_model_is_published(self):
         for path in DESCRIPTION_LAUNCHES:
             for value, expected in ((None, "waffle"), ("waffle", "waffle"), ("burger", "burger")):
@@ -108,7 +120,7 @@ class RobotModelTest(unittest.TestCase):
                         description = self.load_launch(path).generate_launch_description()
                     publisher = next(
                         action
-                        for action in description.actions
+                        for action in self.actions(description)
                         if action.kwargs.get("name") == "robot_state_publisher"
                     )
                     urdf = DESCRIPTION / "urdf" / f"{expected}.urdf"
@@ -127,7 +139,7 @@ class RobotModelTest(unittest.TestCase):
                 description = self.load_launch(path).generate_launch_description()
                 argument = next(
                     action
-                    for action in description.actions
+                    for action in self.actions(description)
                     if action.args and action.args[0] == "params_file"
                 )
                 config = argument.kwargs["default_value"]
@@ -135,7 +147,7 @@ class RobotModelTest(unittest.TestCase):
                 self.assertEqual(config.kwargs["default"], str(NAVIGATION / "param" / f"{expected}.yaml"))
                 include = next(
                     action
-                    for action in description.actions
+                    for action in self.actions(description)
                     if "launch_arguments" in action.kwargs
                 )
                 self.assertIs(dict(include.kwargs["launch_arguments"])["params_file"], config)
@@ -148,10 +160,10 @@ class RobotModelTest(unittest.TestCase):
                     os.environ["ASTRO_ROBOT_MODEL"] = model
                 with patch("os.path.exists", return_value=True):
                     description = self.load_launch(path).generate_launch_description()
-                lidar = next(action for action in description.actions
+                lidar = next(action for action in self.actions(description)
                              if action.kwargs.get("name") == "sllidar_node")
                 model_argument = next(
-                    action for action in description.actions
+                    action for action in self.actions(description)
                     if action.args and action.args[0] == "lidar_model"
                 )
                 self.assertEqual(model_argument.kwargs["default_value"], "c1")
@@ -162,7 +174,7 @@ class RobotModelTest(unittest.TestCase):
                     overrides = {} if selected is None else {"lidar_model": selected}
                     with self.subTest(lidar_model=selected):
                         for name, expected in (("serial_baudrate", baud), ("scan_mode", scan)):
-                            argument = next(action for action in description.actions
+                            argument = next(action for action in self.actions(description)
                                             if action.args and action.args[0] == name)
                             config = argument.kwargs["default_value"]
                             self.assertEqual(config.args[0], name)
@@ -173,11 +185,42 @@ class RobotModelTest(unittest.TestCase):
                                 "custom",
                             )
 
+    def test_bringup_uses_robot_namespace_for_group_and_frames(self):
+        with patch.dict(
+            os.environ,
+            {"ASTRO_ROBOT_NAMESPACE": "robot2"},
+            clear=True,
+        ), patch("os.path.exists", return_value=True):
+            description = self.load_launch(
+                DESCRIPTION_LAUNCHES[0]
+            ).generate_launch_description()
+        group = next(
+            action
+            for action in description.actions
+            if action.kwargs.get("actions")
+        )
+        namespace_action = group.kwargs["actions"][0]
+        self.assertEqual(namespace_action.args[0].perform({}), "robot2")
+        static_tf = next(
+            action
+            for action in group.kwargs["actions"]
+            if action.kwargs.get("arguments", [])[-2:]
+            and all(
+                hasattr(frame, "perform")
+                for frame in action.kwargs["arguments"][-2:]
+            )
+        )
+        self.assertEqual(
+            [frame.perform({}) for frame in static_tf.kwargs["arguments"][-2:]],
+            ["robot2/base_link", "robot2/base_footprint"],
+        )
+        self.assertEqual(static_tf.kwargs["package"], "tf2_ros")
+
     def test_bringup_selects_the_configured_microros_agent(self):
         with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", return_value=True):
             description = self.load_launch(DESCRIPTION_LAUNCHES[0]).generate_launch_description()
         agents = {
-            action.kwargs["name"]: action for action in description.actions
+            action.kwargs["name"]: action for action in self.actions(description)
             if action.kwargs.get("name") in ("micro_ros_agent_udp", "micro_ros_agent_serial")
         }
         udp = agents["micro_ros_agent_udp"]

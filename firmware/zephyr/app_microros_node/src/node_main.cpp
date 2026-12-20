@@ -365,7 +365,7 @@ static int init_microros_node(void) {
 
     RCCHECK(rclc_support_init_with_options(&support, 0, NULL, &init_options, &allocator));
     node = rcl_get_zero_initialized_node();
-    RCCHECK(rclc_node_init_default(&node, "sensor_publisher", "", &support));
+    RCCHECK(rclc_node_init_default(&node, "sensor_publisher", ASTRO_ROBOT_NAMESPACE, &support));
 
 #ifdef ASTRO_FIRMWARE_BUILD_ID
     if (!std_msgs__msg__String__init(&firmware_id_message) ||
@@ -375,31 +375,31 @@ static int init_microros_node(void) {
     }
     RCCHECK(rclc_publisher_init_default(&firmware_id_publisher, &node,
                                         ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String),
-                                        "/astro/firmware_build_id"));
+                                        "astro/firmware_build_id"));
     RCCHECK(rclc_timer_init_default(&firmware_id_timer, &support, RCL_MS_TO_NS(1000), publish_firmware_id));
 #endif
     /* Publishers — GNSS reliable for rqt compat; IMU best-effort to avoid backpressure */
 #if DT_NODE_HAS_STATUS(DT_ALIAS(gnss), okay)
     RCCHECK(rclc_publisher_init_default(&mtk3333_state.publisher, &node,
-                                        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, NavSatFix), "/mtk3333_gnss_raw"));
+                                        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, NavSatFix), "mtk3333_gnss_raw"));
 #endif
 #if DT_NODE_HAS_STATUS(DT_ALIAS(ubloxgnss), okay)
     RCCHECK(rclc_publisher_init_default(&ublox_state.publisher, &node,
-                                        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, NavSatFix), "/ublox_gnss_raw"));
+                                        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, NavSatFix), "ublox_gnss_raw"));
 #endif
 #if DT_NODE_HAS_STATUS(DT_NODELABEL(bno055), okay)
     RCCHECK(rclc_publisher_init_default(&bno055_state.publisher, &node,
-                                        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, Imu), "/bno055_imu_raw"));
+                                        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, Imu), "bno055_imu_raw"));
 #endif
     RCCHECK(rclc_publisher_init_default(&lps22hb_state.temp_publisher, &node,
                                         ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, Temperature),
-                                        "/lps22hb_temperature_raw"));
+                                        "lps22hb_temperature_raw"));
     RCCHECK(rclc_publisher_init_default(&lps22hb_state.pressure_publisher, &node,
                                         ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, FluidPressure),
-                                        "/lps22hb_pressure_raw"));
+                                        "lps22hb_pressure_raw"));
 #if DT_NODE_HAS_STATUS(DT_NODELABEL(iim42652), okay)
     RCCHECK(rclc_publisher_init_default(&iim42652_state.publisher, &node,
-                                        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, Imu), "/iim42652_imu_raw"));
+                                        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, Imu), "iim42652_imu_raw"));
 #endif
 
     /* Wire callback context */

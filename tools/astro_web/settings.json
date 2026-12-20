@@ -4,6 +4,7 @@
   "host": "10.0.0.27",
   "user": "astro",
   "model": "burger",
+  "namespace": "robot1",
   "flash": false,
   "remote_dir": "astro-robot",
   "lidar": "c1",

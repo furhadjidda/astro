@@ -8,6 +8,7 @@ REMOTE_DIR ?= astro-robot
 ROS_DOMAIN_ID ?= 10
 RMW_IMPLEMENTATION ?= rmw_cyclonedds_cpp
 ROBOT_MODEL ?= waffle
+ROBOT_NAMESPACE ?= robot1
 BUILD_JOBS ?= 8
 PARALLEL_WORKERS ?= 8
 CACHE_FROM ?=
@@ -37,6 +38,11 @@ ifneq ($(ROBOT_MODEL),waffle)
 $(error ROBOT_MODEL must be burger or waffle)
 endif
 endif
+ifneq ($(ROBOT_NAMESPACE),)
+ifneq ($(shell printf '%s' '$(ROBOT_NAMESPACE)' | grep -Eq '^[a-zA-Z][a-zA-Z0-9_]*$$' && echo yes),yes)
+$(error ROBOT_NAMESPACE must start with a letter and contain only letters, numbers, or underscores)
+endif
+endif
 ifneq ($(ENABLE_OAK),true)
 ifneq ($(ENABLE_OAK),false)
 $(error ENABLE_OAK must be true or false)
@@ -48,7 +54,7 @@ $(error OAK_CAMERA_MODE must be rgb or rgbd)
 endif
 endif
 
-REMOTE_COMPOSE = IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' ENABLE_OAK='$(ENABLE_OAK)' OAK_CAMERA_MODE='$(OAK_CAMERA_MODE)' docker compose --project-name astro --file '$(REMOTE_DIR)/docker-compose.yml'
+REMOTE_COMPOSE = IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' ASTRO_ROBOT_NAMESPACE='$(ROBOT_NAMESPACE)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' ENABLE_OAK='$(ENABLE_OAK)' OAK_CAMERA_MODE='$(OAK_CAMERA_MODE)' docker compose --project-name astro --file '$(REMOTE_DIR)/docker-compose.yml'
 
 .PHONY: setup-buildx build build-dependencies publish-dependencies clean clean-docker-cache ship deploy logs shell stop start restart check-pi overlay-init overlay-deploy overlay-reset
 
@@ -96,6 +102,7 @@ ifeq ($(FLASH_FIRMWARE),1)
 	ZEPHYR_SDK_INSTALL_DIR="$(ZEPHYR_SDK_INSTALL_DIR)" \
 		PI="$(PI)" PI_USER="$(PI_USER)" IMAGE="$(IMAGE)" REMOTE_DIR="$(REMOTE_DIR)" \
 		ROS_DOMAIN_ID="$(ROS_DOMAIN_ID)" RMW_IMPLEMENTATION="$(RMW_IMPLEMENTATION)" ROBOT_MODEL="$(ROBOT_MODEL)" \
+		ROBOT_NAMESPACE="$(ROBOT_NAMESPACE)" \
 		BUILD_JOBS="$(BUILD_JOBS)" PARALLEL_WORKERS="$(PARALLEL_WORKERS)" \
 		MICROROS_UDP_PORT="$(MICROROS_UDP_PORT)" FIRMWARE_DEVICE="$(FIRMWARE_DEVICE)" \
 		ENABLE_OAK="$(ENABLE_OAK)" OAK_CAMERA_MODE="$(OAK_CAMERA_MODE)" \
@@ -104,7 +111,7 @@ else
 	$(MAKE) build IMAGE="$(IMAGE)" BUILD_JOBS="$(BUILD_JOBS)" PARALLEL_WORKERS="$(PARALLEL_WORKERS)"
 	$(MAKE) ship PI="$(PI)" PI_USER="$(PI_USER)" IMAGE="$(IMAGE)"
 	ssh "$(SSH_TARGET)" "mkdir -p '$(REMOTE_DIR)'"
-	ssh "$(SSH_TARGET)" "IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' ENABLE_OAK='$(ENABLE_OAK)' OAK_CAMERA_MODE='$(OAK_CAMERA_MODE)' flock -n \"\$$HOME/.astro-deploy.lock\" bash -c 'cat > \"\$$1\" && docker compose --project-name astro --file \"\$$1\" up -d' _ '$(REMOTE_DIR)/docker-compose.yml'" < docker-compose.yml
+	ssh "$(SSH_TARGET)" "IMAGE='$(IMAGE)' ROS_DOMAIN_ID='$(ROS_DOMAIN_ID)' RMW_IMPLEMENTATION='$(RMW_IMPLEMENTATION)' ASTRO_ROBOT_MODEL='$(ROBOT_MODEL)' ASTRO_ROBOT_NAMESPACE='$(ROBOT_NAMESPACE)' MICROROS_TRANSPORT='$(MICROROS_TRANSPORT)' MICROROS_UDP_PORT='$(MICROROS_UDP_PORT)' ENABLE_OAK='$(ENABLE_OAK)' OAK_CAMERA_MODE='$(OAK_CAMERA_MODE)' flock -n \"\$$HOME/.astro-deploy.lock\" bash -c 'cat > \"\$$1\" && docker compose --project-name astro --file \"\$$1\" up -d' _ '$(REMOTE_DIR)/docker-compose.yml'" < docker-compose.yml
 endif
 
 logs: check-pi
@@ -125,6 +132,7 @@ restart: check-pi
 overlay-init overlay-deploy overlay-reset: check-pi
 	PI="$(PI)" PI_USER="$(PI_USER)" IMAGE="$(IMAGE)" REMOTE_DIR="$(REMOTE_DIR)" \
 		ROS_DOMAIN_ID="$(ROS_DOMAIN_ID)" RMW_IMPLEMENTATION="$(RMW_IMPLEMENTATION)" ROBOT_MODEL="$(ROBOT_MODEL)" \
+		ROBOT_NAMESPACE="$(ROBOT_NAMESPACE)" \
 		MICROROS_TRANSPORT="$(MICROROS_TRANSPORT)" MICROROS_UDP_PORT="$(MICROROS_UDP_PORT)" \
 		ENABLE_OAK="$(ENABLE_OAK)" OAK_CAMERA_MODE="$(OAK_CAMERA_MODE)" \
 		BUILD_JOBS="$(BUILD_JOBS)" PARALLEL_WORKERS="$(PARALLEL_WORKERS)" \

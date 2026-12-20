@@ -14,7 +14,7 @@ case "$REMOTE_DIR" in
     exit 1
     ;;
 esac
-for value in "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT"; do
+for value in "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$ROBOT_NAMESPACE"; do
   [[ "$value" =~ ^[a-zA-Z0-9_./:@-]+$ ]] || {
     echo "Invalid image or ROS environment value." >&2
     exit 1
@@ -24,9 +24,12 @@ case "$ROBOT_MODEL" in
   burger|waffle) ;;
   *) echo "ROBOT_MODEL must be burger or waffle." >&2; exit 1 ;;
 esac
+[[ "$ROBOT_NAMESPACE" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]] || {
+  echo "ROBOT_NAMESPACE must be a valid ROS namespace." >&2; exit 1;
+}
 case "$ENABLE_OAK" in true|false) ;; *) echo "ENABLE_OAK must be true or false." >&2; exit 1 ;; esac
 case "$OAK_CAMERA_MODE" in rgb|rgbd) ;; *) echo "OAK_CAMERA_MODE must be rgb or rgbd." >&2; exit 1 ;; esac
-compose="IMAGE='$IMAGE' ROS_DOMAIN_ID='$ROS_DOMAIN_ID' RMW_IMPLEMENTATION='$RMW_IMPLEMENTATION' ASTRO_ROBOT_MODEL='$ROBOT_MODEL' MICROROS_TRANSPORT='$MICROROS_TRANSPORT' MICROROS_UDP_PORT='$MICROROS_UDP_PORT' ENABLE_OAK='$ENABLE_OAK' OAK_CAMERA_MODE='$OAK_CAMERA_MODE' docker compose --project-name astro --file '$REMOTE_DIR/docker-compose.yml'"
+compose="IMAGE='$IMAGE' ROS_DOMAIN_ID='$ROS_DOMAIN_ID' RMW_IMPLEMENTATION='$RMW_IMPLEMENTATION' ASTRO_ROBOT_MODEL='$ROBOT_MODEL' ASTRO_ROBOT_NAMESPACE='$ROBOT_NAMESPACE' MICROROS_TRANSPORT='$MICROROS_TRANSPORT' MICROROS_UDP_PORT='$MICROROS_UDP_PORT' ENABLE_OAK='$ENABLE_OAK' OAK_CAMERA_MODE='$OAK_CAMERA_MODE' docker compose --project-name astro --file '$REMOTE_DIR/docker-compose.yml'"
 image_format='{{.Os}}/{{.Architecture}} {{json .RootFS}} {{json .Config}}'
 
 current_baseline() {
@@ -93,7 +96,7 @@ case "${1:-}" in
     cp -a ../config/udev "$baseline/context/udev-rules"
     make -C "$baseline/context" deploy PI="$PI" PI_USER="$PI_USER" IMAGE="$IMAGE" \
       REMOTE_DIR="$REMOTE_DIR" ROS_DOMAIN_ID="$ROS_DOMAIN_ID" \
-      RMW_IMPLEMENTATION="$RMW_IMPLEMENTATION" ROBOT_MODEL="$ROBOT_MODEL" MICROROS_TRANSPORT="$MICROROS_TRANSPORT" \
+      RMW_IMPLEMENTATION="$RMW_IMPLEMENTATION" ROBOT_MODEL="$ROBOT_MODEL" ROBOT_NAMESPACE="$ROBOT_NAMESPACE" MICROROS_TRANSPORT="$MICROROS_TRANSPORT" \
       MICROROS_UDP_PORT="$MICROROS_UDP_PORT" BUILD_JOBS="$BUILD_JOBS" \
       ENABLE_OAK="$ENABLE_OAK" OAK_CAMERA_MODE="$OAK_CAMERA_MODE" \
       PARALLEL_WORKERS="$PARALLEL_WORKERS" UDEV_RULES_DIR=udev-rules
@@ -176,7 +179,7 @@ services:
       - --
 EOF
     ssh "$target" bash -s -- "$REMOTE_DIR" "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" \
-      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" deploy "$ENABLE_OAK" "$OAK_CAMERA_MODE" \
+      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" deploy "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" \
       < scripts/overlay-apply-on-pi.sh
     echo "Overlay deployed for: $packages"
     ;;
@@ -185,7 +188,7 @@ EOF
     current_baseline
     check_image allow-missing
     ssh "$target" bash -s -- "$REMOTE_DIR" "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" \
-      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" reset "$ENABLE_OAK" "$OAK_CAMERA_MODE" \
+      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" reset "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" \
       < scripts/overlay-apply-on-pi.sh
     : > "$baseline/packages"
     echo "Baseline service restored. Overlay files were retained on the Pi."

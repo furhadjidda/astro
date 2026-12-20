@@ -4,6 +4,8 @@ set -euo pipefail
 remote_dir="$1"
 export IMAGE="$2" ROS_DOMAIN_ID="$3" RMW_IMPLEMENTATION="$4" ASTRO_ROBOT_MODEL="$5"
 export MICROROS_TRANSPORT="$6" MICROROS_UDP_PORT="$7"
+export ASTRO_ROBOT_NAMESPACE="$13"
+export ASTRO_ROBOT_NAMESPACE="$13"
 expected_image="$8"
 expected_compose="$9"
 mode="${10}"

@@ -21,6 +21,7 @@ DEFAULTS = {
     "host": "pi.local",
     "user": "ubuntu",
     "model": "waffle",
+    "namespace": "robot1",
     "flash": False,
     "remote_dir": "astro-robot",
     "lidar": "c1",
@@ -32,8 +33,14 @@ DEFAULTS = {
     "video_port": 8080,
     "extra_make": "",
 }
-HOST_RE, USER_RE, TOPIC_RE = (
-    re.compile(p) for p in (r"^[\w][\w.\-]*$", r"^[\w][\w.\-]*$", r"^/[\w/]+$")
+HOST_RE, USER_RE, TOPIC_RE, NAMESPACE_RE = (
+    re.compile(p)
+    for p in (
+        r"^[\w][\w.\-]*$",
+        r"^[\w][\w.\-]*$",
+        r"^/[\w/]+$",
+        r"^[A-Za-z][A-Za-z0-9_]*$",
+    )
 )
 app = FastAPI()
 
@@ -69,8 +76,12 @@ def get_settings():
 @app.put("/api/settings")
 def put_settings(body: dict):
     s = {**load(), **{k: v for k, v in body.items() if k in DEFAULTS}}
-    if not HOST_RE.match(str(s["host"])) or not USER_RE.match(str(s["user"])):
-        raise HTTPException(400, "invalid host or user")
+    if (
+        not HOST_RE.match(str(s["host"]))
+        or not USER_RE.match(str(s["user"]))
+        or not NAMESPACE_RE.match(str(s["namespace"]))
+    ):
+        raise HTTPException(400, "invalid host, user, or namespace")
     CFG.write_text(json.dumps(s, indent=2))
     return s
 
@@ -243,6 +254,7 @@ COMMANDS = {  # action -> (cwd key, argv builder)
                 f"PI={s['host']}",
                 f"PI_USER={s['user']}",
                 f"ROBOT_MODEL={s['model']}",
+                f"ROBOT_NAMESPACE={s['namespace']}",
                 f"REMOTE_DIR={s['remote_dir']}",
                 f"LIDAR_MODEL={s['lidar']}",
                 f"MICROROS_TRANSPORT={s['transport']}",

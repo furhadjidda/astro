@@ -88,6 +88,7 @@ class OdometryNode : public rclcpp::Node {
      * - Sets up a timer to call the updateOdometry function at a specified update rate.
      */
     OdometryNode() : Node("odometry_node"), x_(0.0), y_(0.0), theta_(0.0), prev_left_ticks_(0), prev_right_ticks_(0) {
+        frame_prefix_ = this->declare_parameter<std::string>("frame_prefix", "");
         rcl_interfaces::msg::ParameterDescriptor wheel_parameter;
         wheel_parameter.read_only = true;
         wheel_separation_ = this->declare_parameter<double>("wheels.separation", 0.287, wheel_parameter);
@@ -380,8 +381,8 @@ class OdometryNode : public rclcpp::Node {
     void publishOdometry(float distance, float delta_theta) {
         auto odom_msg = std::make_unique<nav_msgs::msg::Odometry>();
         odom_msg->header.stamp = this->get_clock()->now();
-        odom_msg->header.frame_id = "odom";
-        odom_msg->child_frame_id = "base_link";
+        odom_msg->header.frame_id = prefixedFrame("odom");
+        odom_msg->child_frame_id = prefixedFrame("base_link");
 
         // Position
         odom_msg->pose.pose.position.x = x_;
@@ -400,8 +401,8 @@ class OdometryNode : public rclcpp::Node {
         // Broadcast odom -> base_link TF
         geometry_msgs::msg::TransformStamped tf_msg;
         tf_msg.header.stamp = this->get_clock()->now();
-        tf_msg.header.frame_id = "odom";
-        tf_msg.child_frame_id = "base_link";
+        tf_msg.header.frame_id = prefixedFrame("odom");
+        tf_msg.child_frame_id = prefixedFrame("base_link");
         tf_msg.transform.translation.x = x_;
         tf_msg.transform.translation.y = y_;
         tf_msg.transform.translation.z = 0.0;
@@ -413,6 +414,14 @@ class OdometryNode : public rclcpp::Node {
     rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_subscriber_;
     std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
     rclcpp::TimerBase::SharedPtr timer_;
+    std::string frame_prefix_;
+
+    std::string prefixedFrame(const std::string &frame) const {
+        if (frame_prefix_.empty() || frame.rfind(frame_prefix_, 0) == 0) {
+            return frame;
+        }
+        return frame_prefix_ + frame;
+    }
 
     dynamixel::PortHandler* port_handler_;
     dynamixel::PacketHandler* packet_handler_;

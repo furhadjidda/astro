@@ -281,13 +281,23 @@ connected.
 Run these commands from `ros2/` on the development host:
 
 ```bash
-make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle
+make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle ROBOT_NAMESPACE=robot1
 make logs PI=pi.local PI_USER=ubuntu
 make shell PI=pi.local PI_USER=ubuntu
 ```
 
 Use `ROBOT_MODEL=burger` for the DC-motor robot. The container starts
 `robot_base.launch.py` automatically with UDP micro-ROS on port `8888`.
+`ROBOT_NAMESPACE` isolates each robot's topics and TF frames; use a different
+namespace for every robot, such as `robot1` and `robot2`. For example:
+
+```bash
+make deploy PI=robot2.local PI_USER=ubuntu \
+  ROBOT_MODEL=burger ROBOT_NAMESPACE=robot2
+```
+
+Robot-local topics then use names such as `/robot2/cmd_vel`, `/robot2/odom`,
+and `/robot2/scan`.
 
 The OAK-D Lite is disabled by default. To include it in the deployed service:
 
