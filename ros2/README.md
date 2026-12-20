@@ -299,6 +299,18 @@ make deploy PI=robot2.local PI_USER=ubuntu \
 Robot-local topics then use names such as `/robot2/cmd_vel`, `/robot2/odom`,
 and `/robot2/scan`.
 
+To control a Waffle in the `robot2` namespace, open a robot shell with
+`make shell` and run:
+
+```bash
+TURTLEBOT3_MODEL=waffle ros2 run astro_teleop teleop_keyboard --ros-args -r __ns:=/robot2
+```
+
+Use the robot's deployed namespace in place of `robot2`; without it, keyboard
+teleoperation publishes to `/cmd_vel` instead of the robot's namespaced topic.
+See the [teleoperation README](src/astro_teleop_twist_joy/README.md) for
+controls and safety notes.
+
 The OAK-D Lite is disabled by default. To include it in the deployed service:
 
 ```bash
