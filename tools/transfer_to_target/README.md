@@ -51,7 +51,5 @@ script is run from) to `/home/astro/ros2_ws` on the robot.
 
 - Both tools connect on port 22 with password authentication and accept unknown
   host keys automatically (`AutoAddPolicy`). Use on a trusted local network only.
-- The GUI icon expects `../images/atro.ico` relative to this folder — present
-  in the repo at `tools/images/atro.ico`.
-- Run from the `transfer_to_target/` directory or adjust the icon path if
-  launching from elsewhere.
+- The GUI loads its robot image from the repository's `images/` directory,
+  independent of the working directory.

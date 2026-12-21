@@ -280,10 +280,10 @@ Inspect nodes, topics, processes, and TF:
 ros2 node list
 ros2 topic list
 ros2 topic list -t
-ros2 topic info -v /odom
-ros2 topic info -v /scan
+ros2 topic info -v /robot1/odom
+ros2 topic info -v /robot1/scan
 ros2 run tf2_tools view_frames
-ros2 run tf2_ros tf2_echo odom base_link
+ros2 run tf2_ros tf2_echo robot1/odom robot1/base_link
 ps -eo pid,ppid,stat,cmd |
   grep -E '[m]icro_ros_agent|[s]llidar_node|[a]stro_ros_odometry|[r]obot_state_publisher'
 ```
@@ -292,9 +292,9 @@ Read live data:
 
 ```bash
 timeout 15s ros2 topic echo --once \
-  --qos-reliability best_effort /odom
+  --qos-reliability best_effort /robot1/odom
 timeout 15s ros2 topic echo --once \
-  --qos-reliability best_effort /scan
+  --qos-reliability best_effort /robot1/scan
 ```
 
 ## 🟨 Common robot operations
@@ -306,14 +306,15 @@ ros2 launch robot_bringup robot_base.launch.py \
   enable_realsense:=false \
   enable_dynamixel:=true
 
-ros2 launch astro_slam slam.launch.py
+ros2 launch astro_slam astro_slam.launch.py
 ros2 launch astro_navigation2 navigation2.launch.py
 ros2 run astro_teleop teleop_keyboard
-ros2 launch foxglove_bridge foxglove_bridge_launch.xml
 ```
 
 The Docker container starts `robot_base.launch.py` automatically. Do not launch
 a duplicate bringup while the container service is already running.
+Replace `robot1` with the deployed namespace. For Foxglove setup, see
+[Foxglove](foxglove.md).
 
 ## 🟥 Stop or restart individual nodes
 

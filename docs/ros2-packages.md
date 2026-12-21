@@ -90,9 +90,9 @@ ros2 launch astro_cartographer cartographer.launch.py
 # Navigation
 ros2 launch astro_navigation2 navigation2.launch.py
 
-# GNSS visualization
-ros2 launch foxglove_bridge foxglove_bridge_launch.xml
 ```
+
+For Foxglove installation and connection, see [Foxglove](foxglove.md).
 
 ## Host ↔ Pi4 Network Setup
 

@@ -30,8 +30,8 @@ Inspect the package graph:
 ```bash
 ros2 node list
 ros2 topic list -t
-ros2 topic hz /odom
-ros2 topic hz /scan
+ros2 topic hz /robot1/odom
+ros2 topic hz /robot1/scan
 ros2 run tf2_tools view_frames
 ```
 
@@ -123,10 +123,12 @@ See [Zephyr Firmware](zephyr-firmware.md).
 Useful commands:
 
 ```bash
-ros2 node info /astro_odometry
-ros2 topic info -v /odom
-ros2 topic echo --once --qos-reliability best_effort /odom
-ros2 topic echo --once --qos-reliability best_effort /scan
-ros2 run tf2_ros tf2_echo odom base_link
+ros2 node list
+ros2 topic info -v /robot1/odom
+ros2 topic echo --once --qos-reliability best_effort /robot1/odom
+ros2 topic echo --once --qos-reliability best_effort /robot1/scan
+ros2 run tf2_ros tf2_echo robot1/odom robot1/base_link
 ros2 run tf2_tools view_frames
 ```
+
+Replace `robot1` with the deployed namespace.

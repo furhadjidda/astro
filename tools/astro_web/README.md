@@ -4,12 +4,6 @@ Astro Fleet Console is a local operator interface for building, deploying, and
 observing the Astro robot. It is intentionally bound to `127.0.0.1` by the
 default run command because it does not provide user authentication.
 
-![Deployment console](docs/images/deploy-console.png)
-
-The same console includes a dedicated camera workflow:
-
-![Camera console](docs/images/video-console.png)
-
 ## What it provides
 
 - **Build and deploy**: run the repository deployment targets, flash Zephyr
@@ -58,6 +52,13 @@ The host needs:
 
 ### 1. Configure the target
 
+![Deploy page with numbered arrows pointing to the profile, save, Buildx, and deployment controls](docs/images/deploy-current.png)
+
+The screenshot uses example values and an offline console. (1) Enter the
+target and hardware profile; (2) save it; (3) prepare Buildx once on the
+host; (4) build and deploy. The flash checkbox in the screenshot is an example,
+not a requirement.
+
 Open **Deploy**, enter the robot host/IP and SSH user, choose the robot model,
 choose the connected RAK firmware device (**RAK Wireless** or **RAK 19007**),
 then review the transport, ports, ROS domain, sensors, and repository paths.
@@ -70,6 +71,11 @@ firmware step. Both deployment flashing and **Flash firmware via USB** build
 with the selected robot model's RAK overlay and configuration. Use the profile
 controls rather than `ROBOT_MODEL` or `FLASH_FIRMWARE` in extra make variables.
 Click **Save profile** before running an action.
+
+The lidar selector currently passes `LIDAR_MODEL` to `make`, but the Makefile
+does not forward that value to the Pi's Compose invocation. A1 users must
+adapt deployment as described in [Robot models](../../docs/robot-models.md);
+do not assume choosing A1 here changes the running driver.
 
 ### 2. Build and deploy
 
@@ -116,6 +122,11 @@ RAK firmware. The existing firmware build ID remains a separate identifier used
 to verify firmware deployments.
 
 ### 4. View video
+
+![Video page with numbered arrows pointing to reload, topic selector, and start controls](docs/images/video-current.png)
+
+This offline screenshot shows a failed fetch and no live image; it illustrates
+the controls, not a successful stream.
 
 Open **Video**, reload topics, select an uncompressed `sensor_msgs/Image` topic,
 and choose **Start stream**. The UI starts `web_video_server` in the robot

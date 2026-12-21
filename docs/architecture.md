@@ -104,8 +104,11 @@ astro/
 
 | Config | Motors | Controller | Odometry |
 |---|---|---|---|
-| Burger | DC motors with encoders | Pico or Waveshare drive | Encoder ticks |
+| Burger | DC motors with encoders or Dynamixel | Depends on configured drive | Encoder ticks or Dynamixel feedback |
 | Waffle | DYNAMIXEL XL430-W250-T | U2D2 | Dynamixel feedback |
+
+Model selection alone does not choose the drive controller. See
+[Robot models](robot-models.md).
 
 ## Build Targets
 

@@ -1,6 +1,8 @@
 # Repository Tools
 
-Run commands from the repository root unless a command shows a different directory. The build recipes require [just](https://github.com/casey/just#installation); list them at any time with `just`.
+These commands run independently of the [web console](../tools/astro_web/README.md).
+Run them from the repository root unless stated otherwise. Build recipes require
+[just](https://github.com/casey/just#installation); list them with `just`.
 
 ## Build and Deployment Tools
 
@@ -37,7 +39,7 @@ The Pico uploader also needs a sourced ROS 2 environment and `rclpy`, normally p
 
 | Tool | Purpose | Usage |
 |------|---------|-------|
-| `tools/transfer_to_target/transfer_to_target_ui.py` | GUI SCP client for uploading a selected directory to an Astro target. The destination defaults to `/home/astro/ros2_ws`; settings are stored beside the script. | `cd tools/transfer_to_target && python3 transfer_to_target_ui.py` |
+| `tools/transfer_to_target/transfer_to_target_ui.py` | GUI SCP client for uploading a selected directory to an Astro target. The destination defaults to `/home/astro/ros2_ws`; settings are stored in the working directory. | `cd tools/transfer_to_target && python3 transfer_to_target_ui.py` |
 | `tools/transfer_to_target/transfer_to_target.py` | Legacy command-line SCP client intended to upload a fixed ROS 2 source set. | Do not use for new deployments; use the container deployment in `ros2/Makefile`. |
 
 The transfer GUI requires `paramiko`, `scp`, and `PyQt5`:

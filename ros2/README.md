@@ -42,10 +42,13 @@ section states otherwise.
 ### Ubuntu 24.04 host development environment
 
 Jazzy is supported on Ubuntu 24.04, not the Ubuntu 22.04 host OS. Install
-[Distrobox](https://distrobox.it/) and a supported container engine on the
-host, then run this once from `astro/ros2/`:
+[Distrobox](https://distrobox.it/#installation) and a supported container
+engine on the host. Check `distrobox version` and either `docker info` or
+`podman info`, depending on the engine. From the cloned repository, run this
+once:
 
 ```bash
+cd /path/to/astro/ros2
 bash scripts/setup-distrobox.sh
 ```
 
@@ -60,8 +63,9 @@ modify an existing container. If setup fails after creation, inspect the output
 and finish the steps below in that container or remove it manually before
 retrying.
 
-Enter the container and build from a fresh shell, without a Zephyr virtual
-environment or an older ROS overlay sourced:
+To build the Astro workspace, enter the container from a fresh shell without a
+Zephyr virtual environment or an older ROS overlay sourced. This build is
+optional when using only standard ROS tools:
 
 ```bash
 distrobox enter astro-jazzy
@@ -75,6 +79,50 @@ The explicit Python path prevents a host or virtual-environment Python from
 being selected instead of the distrobox's ROS-compatible system Python. The
 script does not build the workspace. Keep Docker access available inside the
 distrobox, or run image/deployment commands from the host.
+
+#### Run RViz and rqt in Distrobox
+
+The setup uses the ROS Base image, which does not include the desktop tools.
+From a graphical session on the development host, enter the existing box and
+install the tools once:
+
+```bash
+# On the development host:
+distrobox list
+distrobox enter astro-jazzy
+
+# Inside astro-jazzy:
+sudo -A apt-get update
+sudo -A apt-get install -y ros-jazzy-rviz2 ros-jazzy-rqt \
+  ros-jazzy-rqt-graph ros-jazzy-rmw-cyclonedds-cpp
+```
+
+In each new Distrobox terminal, source ROS before running a tool:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+export ROS_DOMAIN_ID=10
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+rviz2
+```
+
+Use another Distrobox terminal with the same environment for `rqt` or
+`ros2 run rqt_graph rqt_graph`. If the Astro workspace has been built and you
+need its packages or message types, also run
+`source /path/to/astro/ros2/install/setup.bash` after sourcing Jazzy. Use
+`exit` to leave the box; re-enter it with `distrobox enter astro-jazzy`.
+
+To see the robot's ROS graph, start its ROS container and use the same domain
+and compatible middleware; the deployment defaults above use domain `10` and
+Cyclone DDS. Confirm discovery with `ros2 node list` and `ros2 topic list`.
+Robot topics and frames normally use the configured namespace, such as
+`/robot1/scan` and `robot1/odom`; select an available fixed frame in RViz.
+
+Distrobox normally shares the host's X11 or Wayland display. If a window does
+not open, start from the host's graphical session and check its display access;
+if RViz has OpenGL problems, try `LIBGL_ALWAYS_SOFTWARE=1 rviz2`. If the GUI
+opens but topics are missing, check the domain, middleware, network discovery,
+firewall and robot logs. No GUI is required for the CLI or robot deployment.
 
 The packages installed to resolve the build failures in the original distrobox
 were `ros-jazzy-micro-ros-msgs`, `ros-jazzy-turtlebot3-msgs`,
@@ -286,7 +334,9 @@ make logs PI=pi.local PI_USER=ubuntu
 make shell PI=pi.local PI_USER=ubuntu
 ```
 
-Use `ROBOT_MODEL=burger` for the DC-motor robot. The container starts
+Choose the model and configure the actual drive as described in
+[Robot models](../docs/robot-models.md); `burger` does not automatically
+disable the Dynamixel driver. The container starts
 `robot_base.launch.py` automatically with UDP micro-ROS on port `8888`.
 `ROBOT_NAMESPACE` isolates each robot's topics and TF frames; use a different
 namespace for every robot, such as `robot1` and `robot2`. For example:
@@ -392,9 +442,11 @@ source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ros2 topic list
-timeout 15s ros2 topic echo --once --qos-reliability best_effort /odom
-timeout 15s ros2 topic echo --once --qos-reliability best_effort /scan
+timeout 15s ros2 topic echo --once --qos-reliability best_effort /robot1/odom
+timeout 15s ros2 topic echo --once --qos-reliability best_effort /robot1/scan
 ```
+
+Replace `robot1` with the deployed namespace.
 
 For detailed deployment checks, use
 [Pi deployment troubleshooting](docs/TROUBLESHOOTING.md).

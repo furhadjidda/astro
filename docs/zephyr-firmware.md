@@ -224,10 +224,17 @@ independently. Other apps continue using their board-specific files.
 just zephyr-microros-rak
 ROBOT_MODEL=burger just zephyr-microros-rak /dev/ttyUSB0
 
-# Or flash an existing ESP32 build manually.
+# Flash an existing local RAK micro-ROS build from the Zephyr workspace.
 cd firmware/zephyr
-west flash --esp-device /dev/<device_symlink> --build-dir build/<app>
+west flash --esp-device /dev/rak_wireless_esp32s3 --build-dir build/app_microros_node/
 ```
+
+The manual command flashes the existing build; it does not rebuild it. Run it
+with the Zephyr environment active and the board connected to the development
+host. `/dev/rak_wireless_esp32s3` is a local device symlink: verify it exists
+with `ls -l /dev/rak_wireless_esp32s3`, or substitute the actual device path.
+The repository's RAK udev rules use different names; see
+[Hardware Setup](hardware-setup.md).
 
 See [Build, Flash, and Use Astro](build-flash-use.md) for supported recipe arguments and clean-build guidance.
 

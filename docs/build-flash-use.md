@@ -156,11 +156,15 @@ west flash --esp-device /dev/<device-symlink> --build-dir build/<app>
 ```bash
 cd ros2
 make setup-buildx
-make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle
+make build-dependencies BUILDER=default
+make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle BUILDER=default
 ```
 
-Use `ROBOT_MODEL=burger` for the DC-motor robot. The ARM64 image is built on
-the host and transferred over SSH. The Pi does not compile the workspace.
+Build the dependency image once, or pull the published image as described in
+[ROS 2 development](../ros2/README.md#build-and-test-on-the-host). The ARM64
+image is built on the host and transferred over SSH. The Pi does not compile
+the workspace. For Burger and non-Dynamixel drives, check
+[Robot models](robot-models.md) before deploying.
 
 To build Zephyr and flash through the Pi USB port:
 
@@ -199,9 +203,11 @@ source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ros2 topic list
-timeout 15s ros2 topic echo --once --qos-reliability best_effort /odom
-timeout 15s ros2 topic echo --once --qos-reliability best_effort /scan
+timeout 15s ros2 topic echo --once --qos-reliability best_effort /robot1/odom
+timeout 15s ros2 topic echo --once --qos-reliability best_effort /robot1/scan
 ```
+
+Replace `robot1` with the configured namespace.
 
 ## Container access and control
 
@@ -216,8 +222,6 @@ make -C ros2 restart PI=pi.local PI_USER=ubuntu
 ```
 
 ### Pi host
-
-### Development host
 
 ```bash
 cd ~/astro-robot
