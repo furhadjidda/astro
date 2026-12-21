@@ -20,6 +20,23 @@ Configure the app's private `local.conf` before building. `just zephyr-init`
 fetches workspace modules, Python requirements, and Espressif blobs; it does
 not install Python or the SDK, or create/activate the venv. Existing
 workspaces need an explicit `west update --narrow` after manifest changes.
+The micro-ROS node uses the `robot1` namespace by default. Set
+`ASTRO_ROBOT_NAMESPACE` when building to select another namespace; it must
+start with a letter and contain only letters, numbers, or underscores.
+
+For the RAK micro-ROS app, `ROBOT_MODEL` selects both the overlay and board
+configuration. It defaults to `waffle`; set it to `burger` for the Burger:
+
+```bash
+ROBOT_MODEL=burger just zephyr app_microros_node rak
+ROBOT_MODEL=burger just zephyr-microros-rak /dev/ttyUSB0
+```
+
+The matching `rak_wireless_rak3312_<model>.overlay` and `.conf` files are
+independently editable and currently have the same contents for both models.
+Other applications continue using their existing board-specific files. ROS
+deployment with `FLASH_FIRMWARE=1` and the control UI use the selected robot
+model for the firmware build as well.
 
 Note # 1: All the Zephyr supported board are listed here - https://docs.zephyrproject.org/latest/boards/index.html#
 
@@ -66,8 +83,8 @@ Then make these version-specific edits:
 1. In `firmware/zephyr/west/west.yml`, set the Zephyr revision to `v4.3.0` and
 	 remove `tf-psa-crypto` from `name-allowlist`. Zephyr 4.3.0 does not import it
 	 as a separate project.
-2. In both
-	 `app_microros_node/boards/rak_wireless_rak3312.overlay` and
+2. In the RAK model overlays
+	 `app_microros_node/boards/rak_wireless_rak3312_{burger,waffle}.overlay` and in
 	 `app_microros_node/boards/adafruit_feather_s3.overlay`, change the display
 	 compatible back to `solomon,ssd1306fb`.
 

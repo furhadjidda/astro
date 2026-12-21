@@ -24,7 +24,7 @@ release_image="astro-firmware-release:$build_id"
 target="${PI_USER:+$PI_USER@}$PI"
 
 make build IMAGE="$IMAGE" BUILD_JOBS="$BUILD_JOBS" PARALLEL_WORKERS="$PARALLEL_WORKERS"
-python3 firmware-flasher/build.py --build-id "$build_id" --image "$flasher_image" \
+ROBOT_MODEL="$ROBOT_MODEL" python3 firmware-flasher/build.py --build-id "$build_id" --image "$flasher_image" \
     --udp-port "$MICROROS_UDP_PORT" --namespace "$ROBOT_NAMESPACE"
 docker tag "$IMAGE" "$release_image"
 docker save "$release_image" "$flasher_image" | gzip | ssh "$target" "bash -o pipefail -c 'gzip -dc | docker load'"

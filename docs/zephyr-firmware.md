@@ -21,6 +21,10 @@ Firmware for Zephyr RTOS-based boards (ESP32-S3, RAK Wireless, etc.) running mic
 | ESP32-S3 DevKitC | `esp32s3_devkitc/esp32s3/procpu` | `boards/esp32s3_devkitc.overlay` | `boards/esp32_s3.conf` |
 | Pimoroni Pico Plus 2 | `pico_plus2/rp2350b/m33` | `boards/pimoroni_pico_plus_2w.overlay` | `boards/pimoroni_pico_plus_2w.conf` |
 
+For the RAK `app_microros_node`, the overlay and config instead use the
+`rak_wireless_rak3312_<model>` basename, with `<model>` set to `waffle`
+or `burger`.
+
 ## Prerequisites
 
 ### Development host environment (Zephyr 4.4.0)
@@ -201,16 +205,24 @@ just zephyr app_sensor_node rak
 
 # Adafruit Feather ESP32-S3
 just zephyr app_sensor_node feather
+
+# RAK micro-ROS app: default waffle, or explicitly select burger.
+just zephyr app_microros_node rak
+ROBOT_MODEL=burger just zephyr app_microros_node rak
 ```
 
 The recipes use pristine build directories when switching boards. Micro-ROS
 dependencies and generated files are contained in the application build directory.
+The RAK micro-ROS recipe selects both model-specific files using `ROBOT_MODEL`.
+The matching files currently have identical contents and can be customized
+independently. Other apps continue using their board-specific files.
 
 ### Flashing
 
 ```bash
 # Build and flash the RAK micro-ROS application.
 just zephyr-microros-rak
+ROBOT_MODEL=burger just zephyr-microros-rak /dev/ttyUSB0
 
 # Or flash an existing ESP32 build manually.
 cd firmware/zephyr

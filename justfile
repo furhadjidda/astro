@@ -146,6 +146,15 @@ zephyr app board: (_zephyr-board-check board)
     #!/usr/bin/env bash
     set -euo pipefail
     eval "$(just _zephyr-board-vars {{ board }})"
+    if [[ "{{ app }}" == app_microros_node && "{{ board }}" == rak ]]; then
+        model="${ROBOT_MODEL:-waffle}"
+        case "$model" in
+            burger|waffle) ;;
+            *) echo "Error: ROBOT_MODEL must be 'burger' or 'waffle', got '$model'" >&2; exit 1 ;;
+        esac
+        overlay="boards/rak_wireless_rak3312_${model}.overlay"
+        conf="boards/rak_wireless_rak3312_${model}.conf"
+    fi
     cd {{ zephyr_dir }}
     west build -p always \
         -b "${zephyr_board}" \
@@ -185,7 +194,7 @@ zephyr-all:
 
 # Build + flash app_microros_node for RAK (override device: just zephyr-microros-rak /dev/ttyUSB0)
 [group('zephyr')]
-zephyr-microros-rak esp_device="/dev/rak_wireless_esp32s3":
+zephyr-microros-rak esp_device="/dev/rak_19003_esp32s3":
     #!/usr/bin/env bash
     set -euo pipefail
     just zephyr app_microros_node rak

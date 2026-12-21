@@ -236,7 +236,7 @@ docker info
 docker compose version
 uname -m
 ls -l /dev/dynamixel /dev/dynamixel_u2d2 /dev/rplidar \
-  /dev/rak_wireless_esp32s3 /dev/ttyACM0
+  /dev/rak_19003_esp32s3 /dev/ttyACM0
 ls -l /dev/serial/by-id/
 df -h
 ip -4 -br addr

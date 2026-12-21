@@ -121,7 +121,7 @@ Check predictable paths:
 ```bash
 ls -l /dev/pimoroni_pico_2W /dev/pimoroni_pico_inventor \
   /dev/raspberry_pico /dev/rplidar /dev/dynamixel_u2d2 \
-  /dev/rak_wireless_esp32s3 2>/dev/null
+  /dev/rak_19003_esp32s3 2>/dev/null
 ```
 
 See [Hardware Setup](hardware-setup.md) for serial-number matching and

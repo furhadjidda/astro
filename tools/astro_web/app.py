@@ -21,6 +21,7 @@ DEFAULTS = {
     "host": "pi.local",
     "user": "ubuntu",
     "model": "waffle",
+    "firmware_device": "/dev/rak_19003_esp32s3",
     "namespace": "robot1",
     "flash": False,
     "remote_dir": "astro-robot",
@@ -42,6 +43,7 @@ HOST_RE, USER_RE, TOPIC_RE, NAMESPACE_RE = (
         r"^[A-Za-z][A-Za-z0-9_]*$",
     )
 )
+FIRMWARE_DEVICES = {"/dev/rak_19007_esp32s3", "/dev/rak_19003_esp32s3"}
 app = FastAPI()
 
 
@@ -73,15 +75,36 @@ def get_settings():
     return load()
 
 
+def validate_firmware_selection(settings: dict):
+    if settings["model"] not in ("burger", "waffle"):
+        raise HTTPException(400, "robot model must be burger or waffle")
+    if not isinstance(settings["extra_make"], str):
+        raise HTTPException(400, "extra make variables must be text")
+    try:
+        extra_make = shlex.split(settings["extra_make"])
+    except ValueError as exc:
+        raise HTTPException(400, f"invalid extra make variables: {exc}") from exc
+    for token in extra_make:
+        key, separator, _ = token.partition("=")
+        if separator and key in ("ROBOT_MODEL", "FLASH_FIRMWARE"):
+            raise HTTPException(400, f"set {key} using the deployment profile instead")
+
+
 @app.put("/api/settings")
 def put_settings(body: dict):
     s = {**load(), **{k: v for k, v in body.items() if k in DEFAULTS}}
+    validate_firmware_selection(s)
     if (
         not HOST_RE.match(str(s["host"]))
         or not USER_RE.match(str(s["user"]))
         or not NAMESPACE_RE.match(str(s["namespace"]))
     ):
         raise HTTPException(400, "invalid host, user, or namespace")
+    if (
+        not isinstance(s["firmware_device"], str)
+        or s["firmware_device"] not in FIRMWARE_DEVICES
+    ):
+        raise HTTPException(400, "invalid firmware device")
     CFG.write_text(json.dumps(s, indent=2))
     return s
 
@@ -269,9 +292,19 @@ COMMANDS = {  # action -> (cwd key, argv builder)
                 for t in shlex.split(s["extra_make"])
                 if re.match(r"^[A-Z_]+=[\w./:@-]*$", t)
             ]
+            + [f"FIRMWARE_DEVICE={s['firmware_device']}"]
         ),
     ),
-    "flash-usb": (".", lambda s: ["just", "zephyr-microros-rak"]),
+    "flash-usb": (
+        ".",
+        lambda s: [
+            "env",
+            f"ROBOT_MODEL={s['model']}",
+            "just",
+            "zephyr-microros-rak",
+            s["firmware_device"],
+        ],
+    ),
     "start": (
         "ros2",
         lambda s: [
@@ -341,6 +374,8 @@ async def run(action: str):
     if any(not x["done"] for x in jobs.values()):
         raise HTTPException(409, "another job is still running")
     s = load()
+    if action in ("deploy", "flash-usb"):
+        validate_firmware_selection(s)
     sub, build = COMMANDS[action]
     cwd = configured_repo(s) / (sub if sub != "." else "")
     if not cwd.is_dir():

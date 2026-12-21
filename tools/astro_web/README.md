@@ -21,8 +21,8 @@ The same console includes a dedicated camera workflow:
 - **ROS 2 inspection**: list nodes and typed topics, inspect topic metadata,
   measure publish rate, and echo one message.
 - **Deployment profile**: configure the robot host/IP, SSH user, robot model,
-  lidar, transport, ports, ROS domain, OAK-D mode, remote directory, and
-  additional make variables.
+  RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, remote
+  directory, and additional make variables.
 - **Robot health and power**: read CPU load, disk usage, memory, temperature,
   and uptime; request a reboot or shutdown.
 - **Camera streaming**: start the ROS `web_video_server` MJPEG bridge and view
@@ -57,13 +57,17 @@ The host needs:
 ### 1. Configure the target
 
 Open **Deploy**, enter the robot host/IP and SSH user, choose the robot model,
+choose the connected RAK firmware device (**RAK Wireless** or **RAK 19007**),
 then review the transport, ports, ROS domain, sensors, and repository paths.
 The repository path `.` automatically selects the checkout containing the
 running webapp, regardless of its mount location. The firmware app path is
 relative to that repository by default; absolute paths can be used to select
 another location. These paths must be accessible to the webapp process.
 Select **Also flash Zephyr firmware** when the deployment should include the
-firmware step. Click **Save profile** before running an action.
+firmware step. Both deployment flashing and **Flash firmware via USB** build
+with the selected robot model's RAK overlay and configuration. Use the profile
+controls rather than `ROBOT_MODEL` or `FLASH_FIRMWARE` in extra make variables.
+Click **Save profile** before running an action.
 
 ### 2. Build and deploy
 

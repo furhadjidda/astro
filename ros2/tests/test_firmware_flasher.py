@@ -175,7 +175,8 @@ class FirmwareHealthTests(unittest.TestCase):
         self.interrupted = executors.ExternalShutdownException
 
     def test_only_matching_build_id_is_accepted(self):
-        with patch.object(sys, "argv", ["check_health.py", BUILD_ID]):
+        with patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
+             patch.dict(os.environ, {"ASTRO_ROBOT_NAMESPACE": "robot1"}):
             with patch.object(self.health.time, "monotonic", side_effect=[0, 0, 0, 181]):
                 self.ros.spin_once.side_effect = lambda *args, **kwargs: self.node.create_subscription.call_args.args[2](
                     types.SimpleNamespace(data="wrong")
@@ -187,6 +188,45 @@ class FirmwareHealthTests(unittest.TestCase):
                     types.SimpleNamespace(data=BUILD_ID)
                 )
                 self.assertEqual(self.health.main(), 0)
+
+    def test_subscribes_to_the_configured_robot_namespace(self):
+        for namespace, model, device in (
+            ("robot1", "burger", "/dev/rak_wireless_esp32s3"),
+            ("robot2", "waffle", "/dev/rak_19007_esp32s3"),
+        ):
+            with self.subTest(namespace=namespace), \
+                 patch.dict(os.environ, {"ASTRO_ROBOT_NAMESPACE": namespace,
+                                         "ASTRO_ROBOT_MODEL": model,
+                                         "FIRMWARE_DEVICE": device}), \
+                 patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
+                 patch.object(self.health.time, "monotonic", side_effect=[0, 0, 0]):
+                self.ros.spin_once.side_effect = lambda *args, **kwargs: self.node.create_subscription.call_args.args[2](
+                    types.SimpleNamespace(data=BUILD_ID)
+                )
+                self.assertEqual(self.health.main(), 0)
+                self.assertEqual(
+                    self.node.create_subscription.call_args.args[1],
+                    f"/{namespace}/astro/firmware_build_id",
+                )
+
+    def test_defaults_to_robot1_without_namespace(self):
+        with patch.dict(os.environ, {}, clear=True), \
+             patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
+             patch.object(self.health.time, "monotonic", side_effect=[0, 0, 0]):
+            self.ros.spin_once.side_effect = lambda *args, **kwargs: self.node.create_subscription.call_args.args[2](
+                types.SimpleNamespace(data=BUILD_ID)
+            )
+            self.assertEqual(self.health.main(), 0)
+            self.assertEqual(self.node.create_subscription.call_args.args[1], "/robot1/astro/firmware_build_id")
+
+    def test_rejects_invalid_namespace_before_starting_ros(self):
+        for namespace in ("", "robot/2", "2robot"):
+            with self.subTest(namespace=namespace), \
+                 patch.dict(os.environ, {"ASTRO_ROBOT_NAMESPACE": namespace}), \
+                 patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
+                 patch("sys.stderr"):
+                self.assertEqual(self.health.main(), 1)
+                self.ros.init.assert_not_called()
 
     def test_external_shutdown_reports_failure_and_cleans_up(self):
         self.ros.spin_once.side_effect = self.interrupted()
