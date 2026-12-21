@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -236,6 +237,54 @@ class FirmwareHealthTests(unittest.TestCase):
         self.assertIn("interrupted", stderr.write.call_args_list[0].args[0])
         self.node.destroy_node.assert_called_once()
         self.ros.try_shutdown.assert_called_once()
+
+
+class FirmwareVersionTests(unittest.TestCase):
+    def setUp(self):
+        self.node = MagicMock()
+        self.node.count_publishers.return_value = 1
+        self.ros = types.ModuleType("rclpy")
+        self.ros.init = MagicMock()
+        self.ros.try_shutdown = MagicMock()
+        self.ros.spin_once = MagicMock()
+        node_module = types.ModuleType("rclpy.node")
+        node_module.Node = MagicMock(return_value=self.node)
+        messages = types.ModuleType("std_msgs.msg")
+        messages.String = type("String", (), {})
+        std_msgs = types.ModuleType("std_msgs")
+        std_msgs.msg = messages
+        modules = {"rclpy": self.ros, "rclpy.node": node_module,
+                   "std_msgs": std_msgs, "std_msgs.msg": messages}
+        self.module_patch = patch.dict(sys.modules, modules)
+        self.module_patch.start()
+        self.addCleanup(self.module_patch.stop)
+        self.reader = load("firmware_version", ROOT / "firmware-flasher" / "read_version.py")
+
+    def test_reads_fresh_version_from_running_robot_namespace(self):
+        self.ros.spin_once.side_effect = lambda *args, **kwargs: self.node.create_subscription.call_args.args[2](
+            types.SimpleNamespace(data="1.2.3")
+        )
+        with patch.dict(os.environ, {"ASTRO_ROBOT_NAMESPACE": "robot2"}), \
+             patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.reader.main()
+        self.assertEqual(json.loads(output.getvalue()), {"version": "1.2.3", "detail": None})
+        self.assertEqual(self.node.create_subscription.call_args.args[1], "/robot2/astro/firmware_version")
+        self.node.destroy_node.assert_called_once()
+
+    def test_timeout_and_multiple_publishers_return_unknown(self):
+        with patch.object(self.reader.time, "monotonic", side_effect=[0, 7]), \
+             patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.reader.main()
+        self.assertIsNone(json.loads(output.getvalue())["version"])
+        self.node.count_publishers.return_value = 2
+        self.ros.spin_once.side_effect = lambda *args, **kwargs: self.node.create_subscription.call_args.args[2](
+            types.SimpleNamespace(data="1.2.3")
+        )
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.reader.main()
+        result = json.loads(output.getvalue())
+        self.assertIsNone(result["version"])
+        self.assertIn("Multiple firmware publishers", result["detail"])
 
 
 if __name__ == "__main__":

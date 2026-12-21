@@ -12,9 +12,9 @@ real_docker="$(command -v docker)"
 mkdir -p "$scratch/work/src/demo" "$scratch/work/scripts" "$scratch/work/firmware-flasher" "$scratch/config" "$scratch/bin" "$scratch/remote"
 cp -a "$repo/../config/udev" "$scratch/config/udev"
 cp "$repo/DockerFile" "$repo/.dockerignore" "$repo/astro.repos" \
-  "$repo/docker-entrypoint.sh" "$repo/docker-compose.yml" "$repo/Makefile" "$scratch/work/"
+  "$repo/docker-entrypoint.sh" "$repo/docker-compose.yml" "$repo/Makefile" "$repo/VERSION" "$scratch/work/"
 cp "$repo/scripts/overlay.sh" "$repo/scripts/overlay-apply-on-pi.sh" "$scratch/work/scripts/"
-cp "$repo/firmware-flasher/check_health.py" "$scratch/work/firmware-flasher/"
+cp "$repo/firmware-flasher/check_health.py" "$repo/firmware-flasher/read_version.py" "$scratch/work/firmware-flasher/"
 printf '<package><name>demo</name></package>\n' > "$scratch/work/src/demo/package.xml"
 
 cat > "$scratch/bin/ssh" <<'EOF'

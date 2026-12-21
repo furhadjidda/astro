@@ -25,6 +25,8 @@ The same console includes a dedicated camera workflow:
   directory, and additional make variables.
 - **Robot health and power**: read CPU load, disk usage, memory, temperature,
   and uptime; request a reboot or shutdown.
+- **Software versions**: query the running Pi container and RAK firmware and
+  show their independent versions in the header.
 - **Camera streaming**: start the ROS `web_video_server` MJPEG bridge and view
   an image topic in the browser.
 - **Firmware configuration**: edit values from
@@ -81,6 +83,37 @@ the current phase is active. **Cancel job** terminates the local command.
 Open **Robot** and select **Refresh telemetry**. Confirm CPU, memory, disk,
 temperature, and uptime. Use **ROS 2** to refresh the graph and select a topic
 for info, rate, or a one-message echo.
+
+The header displays the model configured in the running robot container and
+the running Pi and RAK versions. The model is not inferred from the deployment
+profile or detected from physical hardware. It refreshes on startup, after
+profile saves and jobs, and every 30 seconds. Hover over an unknown value for
+the reason. A disconnected board, older firmware, a stopped
+container, or a failed query is shown as unknown. A development overlay is
+also shown as unknown because it modifies the base Pi image.
+
+Versions can also be queried from the local console API:
+
+```bash
+curl http://127.0.0.1:8000/api/robot/versions
+```
+
+The current firmware publishes `/<robot-namespace>/astro/firmware_version`
+every second. The query expects one firmware publisher per robot namespace;
+multiple RAK boards must use separate namespaces. Direct USB flashing uses the
+namespace in the deployment profile.
+
+### Assign release versions
+
+Edit [`../../ros2/VERSION`](../../ros2/VERSION) for the Pi image and
+[`../../firmware/zephyr/app_microros_node/FIRMWARE_VERSION`](../../firmware/zephyr/app_microros_node/FIRMWARE_VERSION)
+for the RAK firmware. Each file must contain one `MAJOR.MINOR.PATCH` version.
+The initial values are `0.1.0`; change them when preparing a release. Versions
+are not incremented automatically. Build and deploy the Pi image or rebuild and
+flash the RAK respectively; editing the files alone does not change what a
+running robot reports. Deploying without the flash option does not update the
+RAK firmware. The existing firmware build ID remains a separate identifier used
+to verify firmware deployments.
 
 ### 4. View video
 

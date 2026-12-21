@@ -69,7 +69,7 @@ done
 export BUILD_ID=0123456789abcdef0123456789abcdef
 cd "$scratch/remote"
 ln -s /dev/null "$scratch/firmware-device"
-args=(astro-robot ros-image flash-image "$BUILD_ID" 10 rmw_cyclonedds_cpp waffle 8888 "$scratch/firmware-device" true rgbd)
+args=(astro-robot ros-image flash-image "$BUILD_ID" 10 rmw_cyclonedds_cpp waffle 8888 "$scratch/firmware-device" true rgbd robot1)
 mkdir astro-robot
 run_case() {
     : > "$MOCK_LOG"

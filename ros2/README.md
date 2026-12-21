@@ -327,6 +327,18 @@ changing Compose or these camera settings.
 The image is built on the desktop and transferred to the Pi. The Pi does not
 compile ROS 2 source packages.
 
+## Software versions
+
+Assign the Pi release version in [`VERSION`](VERSION) and the RAK release
+version in [`../firmware/zephyr/app_microros_node/FIRMWARE_VERSION`](../firmware/zephyr/app_microros_node/FIRMWARE_VERSION).
+Use `MAJOR.MINOR.PATCH`; the values are embedded when each artifact is built,
+not changed automatically. Deploy the image and flash the firmware separately
+or together as needed. The firmware publishes its running version on
+`/<robot-namespace>/astro/firmware_version`; its existing build ID remains
+available on `/<robot-namespace>/astro/firmware_build_id` for builds made by the
+firmware deployment helper. See the [Fleet Console guide](../tools/astro_web/README.md)
+for querying both versions and the one-board-per-namespace limitation.
+
 ## Flash the primary Zephyr firmware
 
 On the development host, configure the Pi's reachable IP:

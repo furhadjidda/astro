@@ -144,6 +144,69 @@ def in_ros(cmd, detach=False):
     )
 
 
+def in_running_ros(cmd):
+    s = load()
+    compose_file = shlex.quote(f"{s['remote_dir']}/docker-compose.yml")
+    return (
+        f'docker compose -p astro -f "$HOME"/{compose_file} exec -T ros '
+        f"bash -c {shlex.quote(cmd)}"
+    )
+
+
+async def version_query(cmd, firmware=False):
+    try:
+        out = await ssh(in_running_ros(cmd), 20)
+    except HTTPException as exc:
+        return {"version": None, "detail": str(exc.detail)}
+    if firmware:
+        try:
+            result = json.loads(out)
+        except json.JSONDecodeError:
+            return {"version": None, "detail": "Invalid firmware version response"}
+        if not isinstance(result, dict):
+            return {"version": None, "detail": "Invalid firmware version response"}
+        version = result.get("version")
+        if version is None:
+            return {"version": None, "detail": str(result.get("detail") or "Firmware version unavailable")}
+    else:
+        version = out.strip()
+        if version == "overlay":
+            return {"version": None, "detail": "Development overlay active; full software version unknown"}
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        return {"version": None, "detail": "Invalid software version"}
+    return {"version": version, "detail": None}
+
+
+async def model_query():
+    try:
+        out = await ssh(in_running_ros('printf "%s\\n" "${ASTRO_ROBOT_MODEL-}"'), 20)
+    except HTTPException as exc:
+        return {"value": None, "detail": str(exc.detail)}
+    model = out.strip()
+    if not model:
+        return {"value": None, "detail": "Robot model is not set in the running container"}
+    if model not in ("burger", "waffle"):
+        return {"value": None, "detail": "Unsupported robot model in the running container"}
+    return {"value": model, "detail": None}
+
+
+@app.get("/api/robot/versions")
+async def versions():
+    pi, rak, model = await asyncio.gather(
+        version_query(
+            "if [ -d /opt/astro-overlay ]; then echo overlay; "
+            "else cat /usr/local/share/astro/software-version; fi"
+        ),
+        version_query(
+            "source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && "
+            "python3 /usr/local/lib/astro/read_firmware_version.py",
+            firmware=True,
+        ),
+        model_query(),
+    )
+    return {"pi": pi, "rak": rak, "model": model}
+
+
 # ---------------------------------------------------------------- robot health
 @app.get("/api/robot/status")
 async def status():
@@ -300,6 +363,7 @@ COMMANDS = {  # action -> (cwd key, argv builder)
         lambda s: [
             "env",
             f"ROBOT_MODEL={s['model']}",
+            f"ASTRO_ROBOT_NAMESPACE={s['namespace']}",
             "just",
             "zephyr-microros-rak",
             s["firmware_device"],

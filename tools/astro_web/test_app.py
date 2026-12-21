@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
@@ -26,7 +26,7 @@ class FirmwareDeviceTest(unittest.TestCase):
                     self.assertIn(f"ROBOT_MODEL={model}", deploy_args)
                     self.assertIn("FLASH_FIRMWARE=1", deploy_args)
                     self.assertEqual(flash_args, [
-                        "env", f"ROBOT_MODEL={model}", "just",
+                        "env", f"ROBOT_MODEL={model}", "ASTRO_ROBOT_NAMESPACE=robot1", "just",
                         "zephyr-microros-rak", device,
                     ])
 
@@ -60,6 +60,68 @@ class FirmwareActionTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(HTTPException) as raised:
                     await app.run(action)
                 self.assertEqual(raised.exception.status_code, 400)
+
+
+class VersionQueryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_reports_running_versions_independently(self):
+        async def fake_ssh(command, timeout):
+            if "read_firmware_version.py" in command:
+                return '{"version": "2.3.4", "detail": null}'
+            if "ASTRO_ROBOT_MODEL" in command:
+                return "burger\n"
+            return "1.2.3\n"
+
+        with patch.object(app, "ssh", side_effect=fake_ssh), \
+             patch.object(app, "load", return_value={**app.DEFAULTS, "model": "waffle"}):
+            result = await app.versions()
+        self.assertEqual(result["pi"], {"version": "1.2.3", "detail": None})
+        self.assertEqual(result["rak"], {"version": "2.3.4", "detail": None})
+        self.assertEqual(result["model"], {"value": "burger", "detail": None})
+
+    async def test_unavailable_firmware_does_not_hide_pi_version(self):
+        async def fake_ssh(command, timeout):
+            if "read_firmware_version.py" in command:
+                raise HTTPException(502, "ROS container unavailable")
+            if "ASTRO_ROBOT_MODEL" in command:
+                return "waffle\n"
+            return "1.2.3\n"
+
+        with patch.object(app, "ssh", side_effect=fake_ssh):
+            result = await app.versions()
+        self.assertEqual(result["pi"]["version"], "1.2.3")
+        self.assertEqual(result["rak"], {"version": None, "detail": "ROS container unavailable"})
+        self.assertEqual(result["model"]["value"], "waffle")
+
+    async def test_overlay_and_invalid_or_missing_firmware_are_unknown(self):
+        cases = [
+            ('{"version": null, "detail": "No firmware version received"}', "No firmware version received"),
+            ('{"version": "not-a-version"}', "Invalid software version"),
+            ("not json", "Invalid firmware version response"),
+        ]
+        for response, detail in cases:
+            async def fake_ssh(command, timeout):
+                if "read_firmware_version.py" in command:
+                    return response
+                if "ASTRO_ROBOT_MODEL" in command:
+                    return "waffle\n"
+                return "overlay\n"
+
+            with self.subTest(response=response), patch.object(app, "ssh", side_effect=fake_ssh):
+                result = await app.versions()
+                self.assertIsNone(result["pi"]["version"])
+                self.assertIn("overlay", result["pi"]["detail"])
+                self.assertEqual(result["rak"], {"version": None, "detail": detail})
+
+    async def test_missing_invalid_or_unreachable_model_is_unknown(self):
+        for response, detail in (
+            ("", "Robot model is not set in the running container"),
+            ("unsupported", "Unsupported robot model"),
+            (HTTPException(502, "Container unavailable"), "Container unavailable"),
+        ):
+            with self.subTest(response=response), patch.object(app, "ssh", new=AsyncMock(side_effect=[response])):
+                result = await app.model_query()
+                self.assertIsNone(result["value"])
+                self.assertIn(detail, result["detail"])
 
 
 if __name__ == "__main__":

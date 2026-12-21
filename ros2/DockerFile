@@ -87,6 +87,10 @@ RUN if [ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]; then rosdep init
     && rm -rf /var/lib/apt/lists/* /root/.ros/rosdep
 COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 COPY firmware-flasher/check_health.py /usr/local/lib/astro/check_firmware_health.py
+COPY firmware-flasher/read_version.py /usr/local/lib/astro/read_firmware_version.py
+COPY VERSION /usr/local/share/astro/software-version
+RUN grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' /usr/local/share/astro/software-version \
+    && test "$(wc -l < /usr/local/share/astro/software-version)" -eq 1
 COPY --from=udev-rules / /usr/share/astro/udev/
 ENTRYPOINT ["/docker-entrypoint.sh"]
 CMD ["bash"]

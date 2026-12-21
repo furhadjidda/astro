@@ -92,7 +92,8 @@ case "${1:-}" in
     baseline="$(mktemp -d "$root/baseline.XXXXXXXX")"
     mkdir -p "$baseline/context" "$baseline/expected/install" "$baseline/expected/runtime-lib"
     tar --exclude=src/external -cf - src DockerFile .dockerignore astro.repos \
-      docker-entrypoint.sh docker-compose.yml Makefile firmware-flasher/check_health.py | tar -xf - -C "$baseline/context"
+      docker-entrypoint.sh docker-compose.yml Makefile VERSION firmware-flasher/check_health.py \
+      firmware-flasher/read_version.py | tar -xf - -C "$baseline/context"
     cp -a ../config/udev "$baseline/context/udev-rules"
     make -C "$baseline/context" deploy PI="$PI" PI_USER="$PI_USER" IMAGE="$IMAGE" \
       REMOTE_DIR="$REMOTE_DIR" ROS_DOMAIN_ID="$ROS_DOMAIN_ID" \

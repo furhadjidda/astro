@@ -24,6 +24,8 @@ function setup(failSave) {
             return {id: "job1"};
         },
         follow: id => calls.push(["follow", id]),
+        clearVersions: () => {},
+        refreshVersions: () => {},
     };
     vm.runInNewContext(`let S={},job=null; ${save} ${run} globalThis.start=run;`, context);
     return {start: context.start, calls, elements};
