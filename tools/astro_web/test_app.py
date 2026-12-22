@@ -1,9 +1,55 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
 import app
+
+
+class HardwareImageTest(unittest.TestCase):
+    def test_only_requested_hardware_images_are_served(self):
+        for name in ("burger.png", "waffle.png", "rak19001.png", "rak19007.png"):
+            with self.subTest(name=name):
+                response = app.hardware_image(name)
+                self.assertEqual(response.path, app.REPO_ROOT / "images" / name)
+                self.assertTrue(response.path.is_file())
+                self.assertEqual(response.media_type, "image/png")
+        with self.assertRaises(HTTPException) as raised:
+            app.hardware_image("settings.json")
+        self.assertEqual(raised.exception.status_code, 404)
+
+
+class FoxgloveDeploymentTest(unittest.TestCase):
+    def test_existing_profile_defaults_off_and_saves_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "settings.json"
+            config.write_text('{"model": "burger"}')
+            with patch.object(app, "CFG", config):
+                self.assertIs(app.get_settings()["foxglove"], False)
+                self.assertIs(app.put_settings({"foxglove": True})["foxglove"], True)
+                self.assertIs(json.loads(config.read_text())["foxglove"], True)
+                self.assertIs(app.put_settings({"foxglove": False})["foxglove"], False)
+
+    def test_deploy_passes_selected_option_with_or_without_firmware(self):
+        for enabled in (False, True):
+            for flash in (False, True):
+                with self.subTest(enabled=enabled, flash=flash):
+                    settings = {**app.DEFAULTS, "foxglove": enabled, "flash": flash}
+                    args = app.COMMANDS["deploy"][1](settings)
+                    self.assertIn(f"ENABLE_FOXGLOVE={str(enabled).lower()}", args)
+                    self.assertEqual("FLASH_FIRMWARE=1" in args, flash)
+
+    def test_invalid_or_conflicting_option_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "CFG", Path(directory) / "settings.json"):
+                for body in ({"foxglove": "false"}, {"extra_make": "ENABLE_FOXGLOVE=true"}):
+                    with self.subTest(body=body):
+                        with self.assertRaises(HTTPException) as raised:
+                            app.put_settings(body)
+                        self.assertEqual(raised.exception.status_code, 400)
 
 
 class FirmwareDeviceTest(unittest.TestCase):

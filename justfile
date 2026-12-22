@@ -194,7 +194,7 @@ zephyr-all:
 
 # Build + flash app_microros_node for RAK (override device: just zephyr-microros-rak /dev/ttyUSB0)
 [group('zephyr')]
-zephyr-microros-rak esp_device="/dev/rak_19003_esp32s3":
+zephyr-microros-rak esp_device="/dev/rak_19001_esp32s3":
     #!/usr/bin/env bash
     set -euo pipefail
     just zephyr app_microros_node rak

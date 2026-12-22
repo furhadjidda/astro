@@ -33,6 +33,7 @@
   <exec_depend>realsense2_camera_msgs</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>astro_oak_d_lite</exec_depend>
+  <exec_depend>foxglove_bridge</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -83,6 +83,7 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 | `oak_cam_pos_x/y/z` | `0.0` | Measured mounting translation in metres |
 | `oak_cam_roll/pitch/yaw` | `0.0` | Measured mounting rotation in radians |
 | `enable_dynamixel` | `true` | Start Dynamixel servo driver with odometry |
+| `enable_foxglove` | `false` | Start Foxglove bridge on `127.0.0.1:8765` |
 | `microros_transport` | `serial` | micro-ROS transport: `serial` or `udp` |
 | `microros_dev` | `/dev/ttyACM0` | Serial device for micro-ROS agent |
 | `microros_udp_port` | `8888` | UDP port (when transport=udp) |
@@ -96,6 +97,7 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 - `robot_state_publisher` + `joint_state_publisher` — URDF-based TF tree
 - `realsense2_camera` — Intel RealSense D455 (when enabled)
 - `depthai_ros_driver_v3` — OAK-D Lite RGB or RGBD camera (when enabled)
+- `foxglove_bridge` — Foxglove WebSocket bridge (when enabled)
 - `ros_time_publisher` — 1 kHz clock for micro-ROS sync
 - `astro_sensor` — Sensor timestamp synchronization
 - Static TF publishers: `base_link → base_footprint`, `imu_link`, `laser`, `camera_link`

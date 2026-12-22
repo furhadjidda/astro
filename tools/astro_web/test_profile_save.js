@@ -7,6 +7,8 @@ const vm = require("node:vm");
 const html = fs.readFileSync(path.join(__dirname, "static/index.html"), "utf8");
 const save = html.slice(html.indexOf("async function saveS()"), html.indexOf("\nasync function run(a)"));
 const run = html.slice(html.indexOf("async function run(a)"), html.indexOf("const cancel="));
+const fields = html.slice(html.indexOf("const GROUPS="), html.indexOf("\nfunction buildForm()"));
+const read = html.slice(html.indexOf("const readS="), html.indexOf(";async function saveS()"));
 
 function setup(failSave) {
     const calls = [];
@@ -45,4 +47,35 @@ test("a successful profile save starts the requested flash", async () => {
     assert.equal(calls[0][1].body.model, "burger");
     assert.equal(calls[1][0], "/api/run/flash-usb");
     assert.equal(calls[2][1], "job1");
+});
+
+test("the Foxglove checkbox is included in the saved profile", () => {
+    const elements = {};
+    const context = {$: id => elements[id] ||= {value: "", checked: false}};
+    vm.runInNewContext(`${fields} ${read}; globalThis.readProfile=readS;`, context);
+    assert.equal(context.readProfile().foxglove, false);
+    elements.s_foxglove.checked = true;
+    assert.equal(context.readProfile().foxglove, true);
+});
+
+test("deployment fields are grouped without losing profile values", () => {
+    const elements = {};
+    const context = {$: id => elements[id] ||= {value: "custom", checked: true}};
+    vm.runInNewContext(`${fields} ${read}; globalThis.groups=GROUPS; globalThis.readProfile=readS;`, context);
+    const keys = context.groups.flatMap(group => group.fields.map(field => field[0]));
+    assert.equal(new Set(keys).size, keys.length);
+    assert.deepEqual([...keys].sort(), [
+        "domain_id", "extra_make", "firmware_device", "flash", "foxglove", "fw_dir",
+        "host", "lidar", "model", "namespace", "oak", "oak_mode", "remote_dir",
+        "repo", "transport", "udp_port", "user", "video_port",
+    ].sort());
+    const byTitle = Object.fromEntries(context.groups.map(group => [group.title, group.fields.map(field => field[0])]));
+    assert.deepEqual([...byTitle["OAK-D camera"]], ["oak", "oak_mode"]);
+    assert.deepEqual([...byTitle["micro-ROS"]], ["transport", "udp_port", "domain_id"]);
+    elements.s_udp_port = {value: "9999"};
+    const profile = context.readProfile();
+    assert.equal(profile.udp_port, 9999);
+    assert.equal(profile.oak, true);
+    assert.equal(profile.oak_mode, "custom");
+    assert.equal(profile.host, "custom");
 });

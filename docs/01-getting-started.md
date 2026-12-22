@@ -55,7 +55,7 @@ ROBOT_MODEL=waffle ASTRO_ROBOT_NAMESPACE=robot1 just zephyr-microros-rak
 
 Replace `waffle` and `robot1` to match the deployment. The command builds and
 flashes; pass the actual USB device path as an argument if the default
-`/dev/rak_19003_esp32s3` is unavailable. Rebuild and reflash when the model,
+`/dev/rak_19001_esp32s3` is unavailable. Rebuild and reflash when the model,
 namespace or network configuration changes. See [Hardware setup](hardware-setup.md)
 for persistent USB names. For an alternative controller, see
 [Pico firmware](pico-firmware.md) or [Zephyr firmware](zephyr-firmware.md).

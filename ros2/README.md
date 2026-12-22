@@ -377,6 +377,34 @@ changing Compose or these camera settings.
 The image is built on the desktop and transferred to the Pi. The Pi does not
 compile ROS 2 source packages.
 
+### Foxglove bridge
+
+The container includes `foxglove_bridge`; it is disabled by default. To start
+it automatically with robot bring-up:
+
+```bash
+make deploy PI=pi.local PI_USER=ubuntu ENABLE_FOXGLOVE=true
+```
+
+The option also works with `FLASH_FIRMWARE=1` and overlay commands. Keep
+`ENABLE_FOXGLOVE` consistent for overlay operations; reinitialize an existing
+overlay baseline after changing it. Redeploy to change the setting; `make
+restart` retains the existing container configuration.
+
+The bridge listens on `127.0.0.1:8765` on the Pi (the container uses host
+networking), not on the network. To connect Foxglove on your workstation,
+keep this SSH tunnel open:
+
+```bash
+ssh -N -L 8765:127.0.0.1:8765 ubuntu@pi.local
+```
+
+Connect Foxglove to `ws://127.0.0.1:8765` on the workstation. Use a different
+local port if `8765` is already in use. For native bring-up, install the
+`foxglove_bridge` ROS package and pass `enable_foxglove:=true` to
+`robot_base.launch.py`. Avoid running another bridge on the same address and
+port.
+
 ## Software versions
 
 Assign the Pi release version in [`VERSION`](VERSION) and the RAK release

@@ -15,7 +15,7 @@ default run command because it does not provide user authentication.
 - **ROS 2 inspection**: list nodes and typed topics, inspect topic metadata,
   measure publish rate, and echo one message.
 - **Deployment profile**: configure the robot host/IP, SSH user, robot model,
-  RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, remote
+  RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, Foxglove, remote
   directory, and additional make variables.
 - **Robot health and power**: read CPU load, disk usage, memory, temperature,
   and uptime; request a reboot or shutdown.
@@ -57,11 +57,16 @@ The host needs:
 The screenshot uses example values and an offline console. (1) Enter the
 target and hardware profile; (2) save it; (3) prepare Buildx once on the
 host; (4) build and deploy. The flash checkbox in the screenshot is an example,
-not a requirement.
+not a requirement. The deployment profile is now grouped into sections;
+the screenshot shows the previous layout.
 
 Open **Deploy**, enter the robot host/IP and SSH user, choose the robot model,
-choose the connected RAK firmware device (**RAK Wireless** or **RAK 19007**),
+choose the connected RAK firmware device (**RAK19001** or **RAK19007**),
 then review the transport, ports, ROS domain, sensors, and repository paths.
+Images beside the robot model and firmware selectors reflect the current
+profile selections.
+Related settings are grouped under **micro-ROS**, **LiDAR**, **OAK-D camera**,
+**Visualization**, **Firmware**, and **Paths and build**.
 The repository path `.` automatically selects the checkout containing the
 running webapp, regardless of its mount location. The firmware app path is
 relative to that repository by default; absolute paths can be used to select
@@ -70,7 +75,14 @@ Select **Also flash Zephyr firmware** when the deployment should include the
 firmware step. Both deployment flashing and **Flash firmware via USB** build
 with the selected robot model's RAK overlay and configuration. Use the profile
 controls rather than `ROBOT_MODEL` or `FLASH_FIRMWARE` in extra make variables.
-Click **Save profile** before running an action.
+Click **Save profile** before running an action. To start Foxglove with robot
+bring-up, enable **Enable Foxglove bridge** and choose **Build & deploy**.
+The option is off by default, including for existing profiles. Changing it
+requires deployment; restarting alone retains the current configuration.
+The bridge listens on the Pi's loopback interface; see the
+[Foxglove connection instructions](../../ros2/README.md#foxglove-bridge).
+If `ENABLE_FOXGLOVE` is set in extra make variables, remove it and use the
+checkbox instead.
 
 The lidar selector currently passes `LIDAR_MODEL` to `make`, but the Makefile
 does not forward that value to the Pi's Compose invocation. A1 users must
@@ -94,7 +106,9 @@ The header displays the model configured in the running robot container and
 the running Pi and RAK versions. The model is not inferred from the deployment
 profile or detected from physical hardware. It refreshes on startup, after
 profile saves and jobs, and every 30 seconds. Hover over an unknown value for
-the reason. A disconnected board, older firmware, a stopped
+the reason. The **Robot** page also shows the corresponding image when this
+running model is known; it does not substitute the selected profile model when
+the running model is unknown. A disconnected board, older firmware, a stopped
 container, or a failed query is shown as unknown. A development overlay is
 also shown as unknown because it modifies the base Pi image.
 

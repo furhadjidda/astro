@@ -75,6 +75,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-jazzy-depthai-ros-v3 \
       ros-jazzy-realsense2-camera \
       ros-jazzy-realsense2-camera-msgs \
+      ros-jazzy-foxglove-bridge \
       ros-jazzy-robot-state-publisher ros-jazzy-joint-state-publisher \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /ws/install/ /ws/install/

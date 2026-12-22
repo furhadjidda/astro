@@ -13,6 +13,7 @@
   "udp_port": 8888,
   "oak": true,
   "oak_mode": "rgb",
+  "foxglove": true,
   "domain_id": 10,
   "video_port": 8080,
   "extra_make": ""

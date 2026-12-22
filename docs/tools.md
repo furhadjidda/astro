@@ -22,7 +22,7 @@ Refer to [Build, Flash, and Use Astro](build-flash-use.md) for prerequisites and
 | Tool | Purpose | Usage |
 |------|---------|-------|
 | `tools/pico_reboot_and_copy/pico_reboot_and_copy.py` | Reboots a running Pico through its micro-ROS `reboot_to_bootloader` service, detects its UF2 mass-storage volume, and offers a GUI to copy a chosen firmware image. | Source ROS 2 and the workspace, then run `python3 tools/pico_reboot_and_copy/pico_reboot_and_copy.py firmware/pico/build_pico2_w` |
-| `tools/serial_monitor/astromon.py` | Streams a serial device, colorizes `err`, `dbg`, and `inf` log lines, writes a timestamped log, and reconnects after disconnects. | `python3 tools/serial_monitor/astromon.py /dev/rak_19003_esp32s3 115200` |
+| `tools/serial_monitor/astromon.py` | Streams a serial device, colorizes `err`, `dbg`, and `inf` log lines, writes a timestamped log, and reconnects after disconnects. | `python3 tools/serial_monitor/astromon.py /dev/rak_19001_esp32s3 115200` |
 | `tools/monitor_devices/monitor_devices.py` | Watches udev add events, prints device metadata and created `/dev` symlinks, and sends desktop notifications. | `python3 tools/monitor_devices/monitor_devices.py` |
 | `tools/monitor_devices/install.py` | Installs, starts, removes, or disables the device monitor as a systemd user service. | Install: `python3 tools/monitor_devices/install.py`; remove: `python3 tools/monitor_devices/install.py --remove` |
 

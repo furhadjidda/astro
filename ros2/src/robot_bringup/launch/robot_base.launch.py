@@ -7,7 +7,10 @@ from launch.substitutions import (
     PythonExpression,
 )
 from launch_ros.substitutions import FindPackageShare
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.launch_description_sources import (
+    FrontendLaunchDescriptionSource,
+    PythonLaunchDescriptionSource,
+)
 from launch.conditions import IfCondition
 import os
 from ament_index_python.packages import get_package_share_directory
@@ -60,6 +63,7 @@ def generate_launch_description():
         "enable_realsense": "true",
         "enable_oak": "false",
         "enable_dynamixel": "true",
+        "enable_foxglove": "false",
     }
 
     ld = LaunchDescription()
@@ -366,6 +370,18 @@ def generate_launch_description():
         executable="astro_sensor",
         name="astro_sensor",
         output="screen",
+    )
+
+    ld.add_action(
+        IncludeLaunchDescription(
+            FrontendLaunchDescriptionSource(
+                PathJoinSubstitution(
+                    [FindPackageShare("foxglove_bridge"), "launch", "foxglove_bridge_launch.xml"]
+                )
+            ),
+            launch_arguments={"address": "127.0.0.1", "port": "8765"}.items(),
+            condition=is_enabled("enable_foxglove"),
+        )
     )
 
     ld.add_action(

@@ -81,7 +81,9 @@ class RobotModelTest(unittest.TestCase):
                 PythonExpression=PythonExpression,
             ),
             "launch.launch_description_sources": module(
-                "launch.launch_description_sources", PythonLaunchDescriptionSource=Action
+                "launch.launch_description_sources",
+                FrontendLaunchDescriptionSource=Action,
+                PythonLaunchDescriptionSource=Action,
             ),
             "launch.conditions": module("launch.conditions", IfCondition=Action),
             "ament_index_python": module("ament_index_python"),
@@ -237,6 +239,20 @@ class RobotModelTest(unittest.TestCase):
                 expression = agent.kwargs["condition"].args[0]
                 self.assertEqual(expression.perform(settings) == "True", name == selected)
 
+    def test_foxglove_is_optional_and_outside_robot_namespace(self):
+        with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", return_value=True):
+            description = self.load_launch(DESCRIPTION_LAUNCHES[0]).generate_launch_description()
+        argument = next(action for action in description.actions
+                        if action.args and action.args[0] == "enable_foxglove")
+        self.assertEqual(argument.kwargs["default_value"], "false")
+        include = next(action for action in description.actions
+                       if dict(action.kwargs.get("launch_arguments", [])) ==
+                       {"address": "127.0.0.1", "port": "8765"})
+        self.assertEqual(include.kwargs["condition"].args[0].args[0], "enable_foxglove")
+        path = include.args[0].args[0].args[0]
+        self.assertEqual(path[0].args[0], "foxglove_bridge")
+        self.assertEqual(path[1:], ["launch", "foxglove_bridge_launch.xml"])
+
     def test_invalid_model_is_rejected(self):
         paths = (*DESCRIPTION_LAUNCHES, NAVIGATION / "launch/navigation2.launch.py")
         for path in paths:
@@ -263,6 +279,32 @@ class RobotModelTest(unittest.TestCase):
 
 
 class PiMicroRosTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
+    def test_foxglove_deployment_option(self):
+        if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+            self.skipTest("Docker Compose plugin required")
+        env = os.environ.copy()
+        env.pop("ENABLE_FOXGLOVE", None)
+        for overrides, enabled in (({}, "false"), ({"ENABLE_FOXGLOVE": "true"}, "true")):
+            settings = {**env, **overrides}
+            config = subprocess.run(
+                ["docker", "compose", "-f", str(ROS2 / "docker-compose.yml"), "config"],
+                env=settings, capture_output=True, text=True, check=True,
+            )
+            service = yaml.safe_load(config.stdout)["services"]["ros"]
+            self.assertEqual(service["network_mode"], "host")
+            self.assertIn(f"enable_foxglove:={enabled}", service["command"])
+            command = subprocess.run(
+                ["make", "-C", str(ROS2), "-n", "deploy", "PI=pi.local"],
+                env=settings, capture_output=True, text=True, check=True,
+            )
+            self.assertIn(f"ENABLE_FOXGLOVE='{enabled}'", command.stdout)
+        result = subprocess.run(
+            ["make", "-C", str(ROS2), "-n", "deploy", "PI=pi.local", "ENABLE_FOXGLOVE=maybe"],
+            env=env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+
     @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
     def test_deployment_defaults_and_serial_override(self):
         if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:

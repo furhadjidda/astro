@@ -3,7 +3,7 @@
 serial_colorize.py - Read a serial port and highlight tagged lines in color.
 Automatically reconnects if the device is disconnected or becomes unavailable.
 
-Usage: python3 serial_colorize.py /dev/rak_19003_esp32s3 115200
+Usage: python3 serial_colorize.py /dev/rak_19001_esp32s3 115200
 """
 
 import re

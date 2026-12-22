@@ -5,16 +5,17 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const html = fs.readFileSync(path.join(__dirname, "static/index.html"), "utf8");
+const images = html.slice(html.indexOf("const MODEL_IMAGES="), html.indexOf("\nfunction buildForm()"));
 const code = html.slice(html.indexOf("let versionEpoch=0"), html.indexOf("\nconst gb="));
 
 test("versions update independently and outdated requests cannot overwrite them", async () => {
     const elements = {};
     const pending = [];
     const context = {
-        $: id => elements[id] ||= {},
+        $: id => elements[id] ||= {removeAttribute(name) { delete this[name]; }},
         api: () => new Promise(resolve => pending.push(resolve)),
     };
-    vm.runInNewContext(`${code}; globalThis.refresh=refreshVersions; globalThis.clear=clearVersions`, context);
+    vm.runInNewContext(`${images} ${code}; globalThis.refresh=refreshVersions; globalThis.clear=clearVersions`, context);
     const old = context.refresh();
     context.clear();
     const current = context.refresh();
@@ -26,19 +27,35 @@ test("versions update independently and outdated requests cannot overwrite them"
     assert.equal(elements.rakVersion.textContent, "RAK: unknown");
     assert.equal(elements.rakVersion.title, "Offline");
     assert.equal(elements.robotModel.textContent, "Model: burger");
+    assert.equal(elements.identifiedModelImage.src, "/images/burger.png");
+    assert.equal(elements.identifiedModelImage.alt, "Burger robot");
+    assert.equal(elements.identifiedModelImage.hidden, false);
 });
 
 test("failed refresh clears previously displayed versions", async () => {
     const elements = {};
     const context = {
-        $: id => elements[id] ||= {},
+        $: id => elements[id] ||= {removeAttribute(name) { delete this[name]; }},
         api: async () => { throw Error("Robot unavailable"); },
     };
-    vm.runInNewContext(`${code}; globalThis.refresh=refreshVersions`, context);
+    vm.runInNewContext(`${images} ${code}; globalThis.refresh=refreshVersions`, context);
     await context.refresh();
     assert.equal(elements.piVersion.textContent, "Pi: unknown");
     assert.equal(elements.rakVersion.textContent, "RAK: unknown");
     assert.equal(elements.rakVersion.title, "Robot unavailable");
     assert.equal(elements.robotModel.textContent, "Model: unknown");
     assert.equal(elements.robotModel.title, "Robot unavailable");
+    assert.equal(elements.identifiedModelImage.hidden, true);
+});
+
+test("running model image changes and clears when the model becomes unknown", () => {
+    const elements = {};
+    const context = {$: id => elements[id] ||= {removeAttribute(name) { delete this[name]; }}};
+    vm.runInNewContext(`${images} ${code}; globalThis.show=showModel`, context);
+    context.show({value: "waffle"});
+    assert.equal(elements.identifiedModelImage.src, "/images/waffle.png");
+    context.show({value: null, detail: "Offline"});
+    assert.equal(elements.identifiedModelImage.hidden, true);
+    assert.equal(elements.identifiedModelImage.src, undefined);
+    assert.equal(elements.identifiedModel.title, "Offline");
 });

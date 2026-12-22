@@ -21,7 +21,7 @@ DEFAULTS = {
     "host": "pi.local",
     "user": "ubuntu",
     "model": "waffle",
-    "firmware_device": "/dev/rak_19003_esp32s3",
+    "firmware_device": "/dev/rak_19001_esp32s3",
     "namespace": "robot1",
     "flash": False,
     "remote_dir": "astro-robot",
@@ -30,6 +30,7 @@ DEFAULTS = {
     "udp_port": 8888,
     "oak": False,
     "oak_mode": "rgb",
+    "foxglove": False,
     "domain_id": 10,
     "video_port": 8080,
     "extra_make": "",
@@ -43,7 +44,7 @@ HOST_RE, USER_RE, TOPIC_RE, NAMESPACE_RE = (
         r"^[A-Za-z][A-Za-z0-9_]*$",
     )
 )
-FIRMWARE_DEVICES = {"/dev/rak_19007_esp32s3", "/dev/rak_19003_esp32s3"}
+FIRMWARE_DEVICES = {"/dev/rak_19007_esp32s3", "/dev/rak_19001_esp32s3"}
 app = FastAPI()
 
 
@@ -78,6 +79,8 @@ def get_settings():
 def validate_firmware_selection(settings: dict):
     if settings["model"] not in ("burger", "waffle"):
         raise HTTPException(400, "robot model must be burger or waffle")
+    if not isinstance(settings["foxglove"], bool):
+        raise HTTPException(400, "Foxglove setting must be true or false")
     if not isinstance(settings["extra_make"], str):
         raise HTTPException(400, "extra make variables must be text")
     try:
@@ -86,7 +89,7 @@ def validate_firmware_selection(settings: dict):
         raise HTTPException(400, f"invalid extra make variables: {exc}") from exc
     for token in extra_make:
         key, separator, _ = token.partition("=")
-        if separator and key in ("ROBOT_MODEL", "FLASH_FIRMWARE"):
+        if separator and key in ("ROBOT_MODEL", "FLASH_FIRMWARE", "ENABLE_FOXGLOVE"):
             raise HTTPException(400, f"set {key} using the deployment profile instead")
 
 
@@ -167,12 +170,20 @@ async def version_query(cmd, firmware=False):
             return {"version": None, "detail": "Invalid firmware version response"}
         version = result.get("version")
         if version is None:
-            return {"version": None, "detail": str(result.get("detail") or "Firmware version unavailable")}
+            return {
+                "version": None,
+                "detail": str(result.get("detail") or "Firmware version unavailable"),
+            }
     else:
         version = out.strip()
         if version == "overlay":
-            return {"version": None, "detail": "Development overlay active; full software version unknown"}
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            return {
+                "version": None,
+                "detail": "Development overlay active; full software version unknown",
+            }
+    if not isinstance(version, str) or not re.fullmatch(
+        r"[0-9]+\.[0-9]+\.[0-9]+", version
+    ):
         return {"version": None, "detail": "Invalid software version"}
     return {"version": version, "detail": None}
 
@@ -184,9 +195,15 @@ async def model_query():
         return {"value": None, "detail": str(exc.detail)}
     model = out.strip()
     if not model:
-        return {"value": None, "detail": "Robot model is not set in the running container"}
+        return {
+            "value": None,
+            "detail": "Robot model is not set in the running container",
+        }
     if model not in ("burger", "waffle"):
-        return {"value": None, "detail": "Unsupported robot model in the running container"}
+        return {
+            "value": None,
+            "detail": "Unsupported robot model in the running container",
+        }
     return {"value": model, "detail": None}
 
 
@@ -348,6 +365,7 @@ COMMANDS = {  # action -> (cwd key, argv builder)
                 f"ROS_DOMAIN_ID={s['domain_id']}",
                 f"ENABLE_OAK={str(s['oak']).lower()}",
                 f"OAK_CAMERA_MODE={s['oak_mode']}",
+                f"ENABLE_FOXGLOVE={str(s['foxglove']).lower()}",
             ]
             + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
             + [
@@ -552,3 +570,10 @@ async def put_conf(body: dict):
 @app.get("/")
 def index():
     return FileResponse(ROOT / "static/index.html")
+
+
+@app.get("/images/{name}")
+def hardware_image(name: str):
+    if name not in {"burger.png", "waffle.png", "rak19001.png", "rak19007.png"}:
+        raise HTTPException(404, "image not found")
+    return FileResponse(REPO_ROOT / "images" / name, media_type="image/png")
