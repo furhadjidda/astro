@@ -237,7 +237,7 @@ static int init_hardware(void) {
 #endif
 
     iim42652_state.dev = iim42652_dev;
-#if 0
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(lps22hbnode), okay)
     if (!device_is_ready(lps22hb_dev)) {
         LOG_ERR("LPS22HB device not ready");
         return -ENODEV;
@@ -347,7 +347,7 @@ static int init_transport(void) {
         k_sleep(K_MSEC(1800));
         oled_layout.set_display_updates_enabled(true);
         oled_layout.clear_screen();
-        oled_layout.set_view(OLEDLayout::View::SATELLITE);
+        oled_layout.show_active_view();
         atomic_clear(&oled_view_switch_request);
         (void)init_view_switch_button();
     }
@@ -376,10 +376,8 @@ static int init_microros_node(void) {
         return -ENOMEM;
     }
     RCCHECK(rclc_publisher_init_default(&firmware_version_publisher, &node,
-                                        ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String),
-                                        "astro/firmware_version"));
-    RCCHECK(rclc_timer_init_default(&firmware_identity_timer, &support, RCL_MS_TO_NS(1000),
-                                     publish_firmware_identity));
+                                        ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String), "astro/firmware_version"));
+    RCCHECK(rclc_timer_init_default(&firmware_identity_timer, &support, RCL_MS_TO_NS(1000), publish_firmware_identity));
 #ifdef ASTRO_FIRMWARE_BUILD_ID
     if (!std_msgs__msg__String__init(&firmware_id_message) ||
         !rosidl_runtime_c__String__assign(&firmware_id_message.data, ASTRO_FIRMWARE_BUILD_ID)) {
@@ -387,8 +385,7 @@ static int init_microros_node(void) {
         return -ENOMEM;
     }
     RCCHECK(rclc_publisher_init_default(&firmware_id_publisher, &node,
-                                        ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String),
-                                        "astro/firmware_build_id"));
+                                        ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String), "astro/firmware_build_id"));
 #endif
     /* IIM42652 uses best-effort QoS; the other publishers use the default QoS. */
 #if DT_NODE_HAS_STATUS(DT_ALIAS(gnss), okay)

@@ -27,9 +27,7 @@ static struct net_if* sta_iface;
 
 void ipv4_event_handler(struct net_mgmt_event_callback* cb, uint64_t mgmt_event, struct net_if* iface) {
     ARG_UNUSED(cb);
-    ARG_UNUSED(iface);
-
-    if (mgmt_event != NET_EVENT_IPV4_ADDR_ADD) {
+    if (mgmt_event != NET_EVENT_IPV4_ADDR_ADD || iface != sta_iface) {
         return;
     }
 
@@ -57,10 +55,27 @@ int WifiHandler::initStation(OLEDLayout& oled_layout) {
         return -ENODEV;
     }
 
-    return connectWithRetry();
+    const int ret = connectWithRetry();
+    updateDisplay(oled_layout);
+    return ret;
 #else
     ARG_UNUSED(oled_layout);
     return -ENOTSUP;
+#endif
+}
+
+void WifiHandler::updateDisplay(OLEDLayout& oled_layout) {
+#if defined(CONFIG_MICROROS_TRANSPORT_UDP)
+    char address[NET_IPV4_ADDR_LEN] = {};
+    if (sta_iface != nullptr && net_if_is_up(sta_iface) && net_if_is_carrier_ok(sta_iface)) {
+        const auto* ipv4 = net_if_ipv4_get_global_addr(sta_iface, NET_ADDR_PREFERRED);
+        if (ipv4 != nullptr && net_addr_ntop(NET_AF_INET, ipv4, address, sizeof(address)) == nullptr) {
+            LOG_ERR("Failed to format Wi-Fi IPv4 address");
+        }
+    }
+    oled_layout.display_wifi_address(address);
+#else
+    ARG_UNUSED(oled_layout);
 #endif
 }
 

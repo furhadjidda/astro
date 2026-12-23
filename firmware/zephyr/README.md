@@ -40,6 +40,44 @@ model for the firmware build as well.
 
 Note # 1: All the Zephyr supported board are listed here - https://docs.zephyrproject.org/latest/boards/index.html#
 
+### micro-ROS OLED pages
+
+The button and auto-rotation cycle through one full-width page per enabled GPS
+(MTK3333, u-blox) and IMU (BNO055, IIM42652), the unchanged temperature/pressure
+page, and a separate Wi-Fi page for UDP builds. Disabled GPS/IMU devices are
+skipped using their devicetree status. If both sensors of a kind are enabled,
+each has its own page and cached readings; they are never split or mixed.
+BNO055 shows quaternion X/Y/Z; IIM42652 shows acceleration X/Y/Z in m/s^2.
+Missing readings show `--` instead of looking like valid zero measurements.
+
+The Wi-Fi page shows the station's IPv4 address, refreshed once per second,
+or `Not connected` when no address is available. The acquired address also
+appears while waiting for the ROS agent.
+
+To add a sensor page, add a `View` entry before `COUNT` and a matching entry
+in the same order in the `OLEDLayout::pages` table in
+[`src/oled_layout.cpp`](app_microros_node/src/oled_layout.cpp). Provide its
+availability condition and layout/value renderers, then feed its cache from
+the sensor callback. Navigation uses `COUNT` and skips unavailable entries;
+no separate page-count constant or navigation switch needs updating. A compile-time
+check requires a page-table entry for every view.
+
+Host-side layout tests cover page navigation, independent caches, text bounds,
+and Wi-Fi address changes without requiring display hardware:
+
+```bash
+test_bin="$(mktemp)"
+for sensors in {0..15}; do
+  for wifi in 0 1; do
+    g++ -std=c++17 -Wall -Wextra -Werror \
+      -DSENSOR_MASK="$sensors" -DCONFIG_MICROROS_TRANSPORT_UDP="$wifi" \
+      firmware/zephyr/tests/oled_layout.cpp -o "$test_bin" &&
+      "$test_bin" || exit 1
+  done
+done
+rm "$test_bin"
+```
+
 Note # 2: Previous Zephyr 4.3 baseline (kept here for rollback reference)
 ```
 CMake version: 3.22.1

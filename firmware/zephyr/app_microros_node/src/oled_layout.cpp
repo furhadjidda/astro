@@ -23,19 +23,10 @@
 #include <cstring>
 
 namespace {
-constexpr uint8_t CLOCK_ICON_8X8[] = {
-    0b00111100, 0b01000010, 0b10011001, 0b10100001, 0b10111101, 0b10000001, 0b01000010, 0b00111100,
-};
-
 constexpr uint8_t SATELLITE_ICON_14X10[] = {
     0b00001111, 0b00000000, 0b11011111, 0b11101100, 0b11011111, 0b11101100, 0b11111111,
     0b11111100, 0b11011111, 0b11101100, 0b11001111, 0b11001100, 0b00000111, 0b10000000,
     0b00001111, 0b11000000, 0b00011100, 0b11100000, 0b00110000, 0b00110000,
-};
-
-constexpr uint8_t IMU_AXIS_ICON_16X16[] = {
-    0x00, 0x40, 0x00, 0xE0, 0x00, 0x40, 0x00, 0x40, 0x00, 0x40, 0x00, 0x40, 0x00, 0x40, 0x00, 0x46,
-    0x00, 0xFF, 0x00, 0xC6, 0x01, 0x00, 0x02, 0x00, 0x04, 0x00, 0x28, 0x00, 0x38, 0x00, 0x10, 0x00,
 };
 
 constexpr uint8_t TEMP_PRESS_ICON_16X16[] = {
@@ -62,7 +53,30 @@ constexpr uint8_t WAITING_ICON_16X16[] = {
 };
 }  // namespace
 
-OLEDLayout::OLEDLayout(OLEDWrapper* oled_wrapper) : oled_wrapper(oled_wrapper) { k_mutex_init(&display_mutex); }
+LOG_MODULE_REGISTER(oled_layout, LOG_LEVEL_INF);
+
+const OLEDLayout::Page OLEDLayout::pages[] = {
+    {"GPS MTK3333", DT_NODE_HAS_STATUS(DT_ALIAS(gnss), okay), &OLEDLayout::draw_satellite_view_layout,
+     &OLEDLayout::render_satellite_values},
+    {"GPS u-blox", DT_NODE_HAS_STATUS(DT_ALIAS(ubloxgnss), okay), &OLEDLayout::draw_satellite_view_layout,
+     &OLEDLayout::render_satellite_values},
+    {"TEMP & PRESS", true, &OLEDLayout::draw_temp_pressure_view_layout, &OLEDLayout::render_temp_pressure_values},
+    {"IMU BNO055", DT_NODE_HAS_STATUS(DT_NODELABEL(bno055), okay), &OLEDLayout::draw_imu_view_layout,
+     &OLEDLayout::render_imu_values},
+    {"IMU IIM42652", DT_NODE_HAS_STATUS(DT_NODELABEL(iim42652), okay), &OLEDLayout::draw_imu_view_layout,
+     &OLEDLayout::render_imu_values},
+    {"Wi-Fi", IS_ENABLED(CONFIG_MICROROS_TRANSPORT_UDP), &OLEDLayout::draw_wifi_view_layout,
+     &OLEDLayout::render_wifi_values},
+};
+
+OLEDLayout::OLEDLayout(OLEDWrapper* oled_wrapper) : oled_wrapper(oled_wrapper) {
+    static_assert(sizeof(pages) / sizeof(pages[0]) == static_cast<uint8_t>(View::COUNT),
+                  "Every OLED view needs a page table entry");
+    k_mutex_init(&display_mutex);
+    if (!pages[static_cast<uint8_t>(active_view)].enabled) {
+        select_next_view_locked();
+    }
+}
 
 int OLEDLayout::init_screen() {
     if (oled_wrapper == nullptr) {
@@ -83,28 +97,42 @@ void OLEDLayout::print_at_position(const char* text, int x, int y) {
     }
 }
 
+void OLEDLayout::print_data_line(const char* text, int y) {
+    // Twenty 6-pixel characters fit without wrapping on the 128-pixel display.
+    char line[21];
+    snprintf(line, sizeof(line), "%-20.20s", text);
+    print_at_position(line, 2, y);
+}
+
 bool OLEDLayout::is_view_active(View view) const { return active_view == view; }
 
 void OLEDLayout::set_view(View view) {
+    if (static_cast<uint8_t>(view) >= static_cast<uint8_t>(View::COUNT)) {
+        LOG_ERR("Invalid OLED view: %u", static_cast<unsigned>(view));
+        return;
+    }
     k_mutex_lock(&display_mutex, K_FOREVER);
     active_view = view;
-    if (!display_updates_enabled) {
-        k_mutex_unlock(&display_mutex);
-        return;
+    if (!pages[static_cast<uint8_t>(active_view)].enabled) {
+        select_next_view_locked();
     }
     show_active_view_locked();
     k_mutex_unlock(&display_mutex);
 }
 
+void OLEDLayout::select_next_view_locked() {
+    for (uint8_t i = 0; i < static_cast<uint8_t>(View::COUNT); ++i) {
+        const auto next = (static_cast<uint8_t>(active_view) + 1U) % static_cast<uint8_t>(View::COUNT);
+        active_view = static_cast<View>(next);
+        if (pages[next].enabled) {
+            return;
+        }
+    }
+}
+
 void OLEDLayout::next_view() {
     k_mutex_lock(&display_mutex, K_FOREVER);
-    const uint8_t current = static_cast<uint8_t>(active_view);
-    const uint8_t next = static_cast<uint8_t>((current + 1U) % 3U);
-    active_view = static_cast<View>(next);
-    if (!display_updates_enabled) {
-        k_mutex_unlock(&display_mutex);
-        return;
-    }
+    select_next_view_locked();
     show_active_view_locked();
     k_mutex_unlock(&display_mutex);
 }
@@ -124,40 +152,16 @@ void OLEDLayout::show_active_view_locked() {
 
     oled_wrapper->clear();
 
-    if (active_view == View::SATELLITE) {
-        draw_satellite_view_layout();
-        render_satellite_values();
-    } else if (active_view == View::TEMP_PRESSURE) {
-        draw_temp_pressure_view_layout();
-        render_temp_pressure_values();
-    } else {
-        draw_imu_view_layout();
-        render_imu_values();
-    }
+    const auto& page = pages[static_cast<uint8_t>(active_view)];
+    (this->*page.draw_layout)();
+    (this->*page.render_values)();
 
     oled_wrapper->finalize();
 }
 
 void OLEDLayout::draw_satellite_view_layout() {
-    // Vertical partition: left MTK3333, right uBlox.
-    oled_wrapper->draw_vertical_line(SAT_SPLIT_X, 0, SCREEN_HEIGHT - 1);
-
-    print_at_position("MTK", 3, SAT_HEADER_Y);
-    draw_satellite_icon(27, SAT_HEADER_Y + 1);
-
-    print_at_position("UBX", SAT_SPLIT_X + 2, SAT_HEADER_Y);
-    draw_satellite_icon(SAT_SPLIT_X + 33, SAT_HEADER_Y + 1);
-
-    draw_clock_icon(3, SAT_TIME_Y + 1);
-    draw_clock_icon(SAT_SPLIT_X + 9, SAT_TIME_Y + 1);
-
-    print_at_position("Lt:", 2, SAT_LAT_Y);
-    print_at_position("Ln:", 2, SAT_LON_Y);
-    print_at_position("Al:", 2, SAT_ALT_Y);
-
-    print_at_position("Lt:", SAT_SPLIT_X + 8, SAT_LAT_Y);
-    print_at_position("Ln:", SAT_SPLIT_X + 8, SAT_LON_Y);
-    print_at_position("Al:", SAT_SPLIT_X + 8, SAT_ALT_Y);
+    print_at_position(pages[static_cast<uint8_t>(active_view)].title, 2, 0);
+    draw_satellite_icon(110, 0);
 }
 
 void OLEDLayout::draw_temp_pressure_view_layout() {
@@ -166,69 +170,28 @@ void OLEDLayout::draw_temp_pressure_view_layout() {
 }
 
 void OLEDLayout::draw_imu_view_layout() {
-    print_at_position("IMU", IMU_TITLE_X, IMU_TITLE_Y);
-    draw_imu_axis_icon(IMU_AXIS_X, IMU_AXIS_Y);
+    print_at_position(pages[static_cast<uint8_t>(active_view)].title, 2, 0);
+    print_at_position(active_view == View::BNO055 ? "Orientation (quat)" : "Accel (m/s^2)", 2, 12);
 }
 
 void OLEDLayout::render_satellite_values() {
-    char buffer[16] = {0};
-
-    print_at_position("     ", 14, SAT_TIME_Y);
-    print_at_position(mtk_time_cache, 14, SAT_TIME_Y);
-    print_at_position("     ", SAT_SPLIT_X + 18, SAT_TIME_Y);
-    print_at_position(ublox_time_cache, SAT_SPLIT_X + 18, SAT_TIME_Y);
-
-    if (mtk_sat_cache >= 0) {
-        snprintf(buffer, sizeof(buffer), "[%d]", mtk_sat_cache);
-    } else {
-        snprintf(buffer, sizeof(buffer), "[--]");
+    const auto& values = sensor_values[static_cast<uint8_t>(active_view)];
+    char buffer[32] = {};
+    if (!values.has_data) {
+        print_data_line("Sats: --", 12);
+        print_data_line("Lat: --", 24);
+        print_data_line("Lon: --", 36);
+        print_data_line("Alt: --", 48);
+        return;
     }
-    print_at_position("     ", 14, SAT_COUNT_Y);
-    print_at_position(buffer, 14, SAT_COUNT_Y);
-
-    if (ublox_sat_cache >= 0) {
-        snprintf(buffer, sizeof(buffer), "[%d]", ublox_sat_cache);
-    } else {
-        snprintf(buffer, sizeof(buffer), "[--]");
-    }
-    print_at_position("     ", SAT_SPLIT_X + 18, SAT_COUNT_Y);
-    print_at_position(buffer, SAT_SPLIT_X + 18, SAT_COUNT_Y);
-
-    if (has_mtk_location_cache) {
-        snprintf(buffer, sizeof(buffer), "%+0.1f", mtk_lat_cache);
-        print_at_position("      ", 20, SAT_LAT_Y);
-        print_at_position(buffer, 20, SAT_LAT_Y);
-
-        snprintf(buffer, sizeof(buffer), "%+0.1f", mtk_lon_cache);
-        print_at_position("      ", 20, SAT_LON_Y);
-        print_at_position(buffer, 20, SAT_LON_Y);
-
-        snprintf(buffer, sizeof(buffer), "%0.0fm", mtk_alt_cache);
-        print_at_position("      ", 20, SAT_ALT_Y);
-        print_at_position(buffer, 20, SAT_ALT_Y);
-    } else {
-        print_at_position("--.-  ", 20, SAT_LAT_Y);
-        print_at_position("--.-  ", 20, SAT_LON_Y);
-        print_at_position("---m  ", 20, SAT_ALT_Y);
-    }
-
-    if (has_ublox_location_cache) {
-        snprintf(buffer, sizeof(buffer), "%+0.1f", ublox_lat_cache);
-        print_at_position("      ", SAT_SPLIT_X + 24, SAT_LAT_Y);
-        print_at_position(buffer, SAT_SPLIT_X + 24, SAT_LAT_Y);
-
-        snprintf(buffer, sizeof(buffer), "%+0.1f", ublox_lon_cache);
-        print_at_position("      ", SAT_SPLIT_X + 24, SAT_LON_Y);
-        print_at_position(buffer, SAT_SPLIT_X + 24, SAT_LON_Y);
-
-        snprintf(buffer, sizeof(buffer), "%0.0fm", ublox_alt_cache);
-        print_at_position("      ", SAT_SPLIT_X + 24, SAT_ALT_Y);
-        print_at_position(buffer, SAT_SPLIT_X + 24, SAT_ALT_Y);
-    } else {
-        print_at_position("--.-  ", SAT_SPLIT_X + 24, SAT_LAT_Y);
-        print_at_position("--.-  ", SAT_SPLIT_X + 24, SAT_LON_Y);
-        print_at_position("---m  ", SAT_SPLIT_X + 24, SAT_ALT_Y);
-    }
+    snprintf(buffer, sizeof(buffer), "Sats: %d", values.satellites);
+    print_data_line(buffer, 12);
+    snprintf(buffer, sizeof(buffer), "Lat: %+.6f", values.x);
+    print_data_line(buffer, 24);
+    snprintf(buffer, sizeof(buffer), "Lon: %+.6f", values.y);
+    print_data_line(buffer, 36);
+    snprintf(buffer, sizeof(buffer), "Alt: %.1f m", values.z);
+    print_data_line(buffer, 48);
 }
 
 void OLEDLayout::render_temp_pressure_values() {
@@ -252,136 +215,78 @@ void OLEDLayout::render_temp_pressure_values() {
 }
 
 void OLEDLayout::render_imu_values() {
-    char buffer[32] = {0};
-
-    if (!has_imu_cache) {
-        print_at_position("X=+0.000", IMU_ONLY_X, IMU_ONLY_X_Y);
-        print_at_position("Y=+0.000", IMU_ONLY_X, IMU_ONLY_Y_Y);
-        print_at_position("Z=+0.000", IMU_ONLY_X, IMU_ONLY_Z_Y);
+    const auto& values = sensor_values[static_cast<uint8_t>(active_view)];
+    char buffer[32] = {};
+    if (!values.has_data) {
+        print_data_line("X: --", 24);
+        print_data_line("Y: --", 36);
+        print_data_line("Z: --", 48);
         return;
     }
 
-    snprintf(buffer, sizeof(buffer), "X=%+0.3f", imu_x_cache);
-    print_at_position("        ", IMU_ONLY_X, IMU_ONLY_X_Y);
-    print_at_position(buffer, IMU_ONLY_X, IMU_ONLY_X_Y);
-
-    snprintf(buffer, sizeof(buffer), "Y=%+0.3f", imu_y_cache);
-    print_at_position("        ", IMU_ONLY_X, IMU_ONLY_Y_Y);
-    print_at_position(buffer, IMU_ONLY_X, IMU_ONLY_Y_Y);
-
-    snprintf(buffer, sizeof(buffer), "Z=%+0.3f", imu_z_cache);
-    print_at_position("        ", IMU_ONLY_X, IMU_ONLY_Z_Y);
-    print_at_position(buffer, IMU_ONLY_X, IMU_ONLY_Z_Y);
+    snprintf(buffer, sizeof(buffer), "X: %+.3f", values.x);
+    print_data_line(buffer, 24);
+    snprintf(buffer, sizeof(buffer), "Y: %+.3f", values.y);
+    print_data_line(buffer, 36);
+    snprintf(buffer, sizeof(buffer), "Z: %+.3f", values.z);
+    print_data_line(buffer, 48);
 }
 
-void OLEDLayout::display_mtk3333_time(const char* time_str) {
-    k_mutex_lock(&display_mutex, K_FOREVER);
-    if (time_str != nullptr) {
-        snprintf(mtk_time_cache, sizeof(mtk_time_cache), "%s", time_str);
-    }
+void OLEDLayout::draw_wifi_view_layout() {
+    print_at_position("Wi-Fi", 2, 0);
+    draw_wifi_icon(100, 0);
+}
 
-    if (!display_updates_enabled || !is_view_active(View::SATELLITE)) {
-        k_mutex_unlock(&display_mutex);
+void OLEDLayout::render_wifi_values() {
+    print_at_position("IPv4 address", 2, 24);
+    print_data_line(wifi_address[0] != '\0' ? wifi_address : "Not connected", 40);
+}
+
+void OLEDLayout::refresh_view_locked(View view) {
+    if (display_updates_enabled && is_view_active(view)) {
+        (this->*pages[static_cast<uint8_t>(view)].render_values)();
+        oled_wrapper->finalize();
+    }
+}
+
+void OLEDLayout::display_gps(View view, double latitude, double longitude, double altitude, int satellites) {
+    if (view != View::MTK3333 && view != View::UBLOX) {
+        LOG_ERR("Invalid GPS view: %u", static_cast<unsigned>(view));
         return;
     }
-
-    render_satellite_values();
-    oled_wrapper->finalize();
+    k_mutex_lock(&display_mutex, K_FOREVER);
+    auto& values = sensor_values[static_cast<uint8_t>(view)];
+    values.x = latitude;
+    values.y = longitude;
+    values.z = altitude;
+    values.satellites = satellites;
+    values.has_data = true;
+    refresh_view_locked(view);
     k_mutex_unlock(&display_mutex);
 }
 
-void OLEDLayout::display_mtk3333_satellites(int count) {
-    k_mutex_lock(&display_mutex, K_FOREVER);
-    mtk_sat_cache = count;
-
-    if (!display_updates_enabled || !is_view_active(View::SATELLITE)) {
-        k_mutex_unlock(&display_mutex);
+void OLEDLayout::display_imu(View view, double x, double y, double z) {
+    if (view != View::BNO055 && view != View::IIM42652) {
+        LOG_ERR("Invalid IMU view: %u", static_cast<unsigned>(view));
         return;
     }
-
-    render_satellite_values();
-    oled_wrapper->finalize();
+    k_mutex_lock(&display_mutex, K_FOREVER);
+    auto& values = sensor_values[static_cast<uint8_t>(view)];
+    values.x = x;
+    values.y = y;
+    values.z = z;
+    values.has_data = true;
+    refresh_view_locked(view);
     k_mutex_unlock(&display_mutex);
 }
 
-void OLEDLayout::display_mtk3333_location(double latitude, double longitude, double altitude) {
+void OLEDLayout::display_wifi_address(const char* address) {
     k_mutex_lock(&display_mutex, K_FOREVER);
-    mtk_lat_cache = latitude;
-    mtk_lon_cache = longitude;
-    mtk_alt_cache = altitude;
-    has_mtk_location_cache = true;
-
-    if (!display_updates_enabled || !is_view_active(View::SATELLITE)) {
-        k_mutex_unlock(&display_mutex);
-        return;
+    const char* text = address != nullptr ? address : "";
+    if (strcmp(wifi_address, text) != 0) {
+        snprintf(wifi_address, sizeof(wifi_address), "%s", text);
+        refresh_view_locked(View::WIFI);
     }
-
-    render_satellite_values();
-    oled_wrapper->finalize();
-    k_mutex_unlock(&display_mutex);
-}
-
-void OLEDLayout::display_ublox_time(const char* time_str) {
-    k_mutex_lock(&display_mutex, K_FOREVER);
-    if (time_str != nullptr) {
-        snprintf(ublox_time_cache, sizeof(ublox_time_cache), "%s", time_str);
-    }
-
-    if (!display_updates_enabled || !is_view_active(View::SATELLITE)) {
-        k_mutex_unlock(&display_mutex);
-        return;
-    }
-
-    render_satellite_values();
-    oled_wrapper->finalize();
-    k_mutex_unlock(&display_mutex);
-}
-
-void OLEDLayout::display_ublox_satellites(int count) {
-    k_mutex_lock(&display_mutex, K_FOREVER);
-    ublox_sat_cache = count;
-
-    if (!display_updates_enabled || !is_view_active(View::SATELLITE)) {
-        k_mutex_unlock(&display_mutex);
-        return;
-    }
-
-    render_satellite_values();
-    oled_wrapper->finalize();
-    k_mutex_unlock(&display_mutex);
-}
-
-void OLEDLayout::display_ublox_location(double latitude, double longitude, double altitude) {
-    k_mutex_lock(&display_mutex, K_FOREVER);
-    ublox_lat_cache = latitude;
-    ublox_lon_cache = longitude;
-    ublox_alt_cache = altitude;
-    has_ublox_location_cache = true;
-
-    if (!display_updates_enabled || !is_view_active(View::SATELLITE)) {
-        k_mutex_unlock(&display_mutex);
-        return;
-    }
-
-    render_satellite_values();
-    oled_wrapper->finalize();
-    k_mutex_unlock(&display_mutex);
-}
-
-void OLEDLayout::display_imu_orientation(double x, double y, double z) {
-    k_mutex_lock(&display_mutex, K_FOREVER);
-    imu_x_cache = x;
-    imu_y_cache = y;
-    imu_z_cache = z;
-    has_imu_cache = true;
-
-    if (!display_updates_enabled || !is_view_active(View::IMU)) {
-        k_mutex_unlock(&display_mutex);
-        return;
-    }
-
-    render_imu_values();
-    oled_wrapper->finalize();
     k_mutex_unlock(&display_mutex);
 }
 
@@ -451,6 +356,9 @@ void OLEDLayout::display_agent_waiting_message() {
 
     oled_wrapper->clear();
     draw_waiting_icon(56, 8);
+    if (wifi_address[0] != '\0') {
+        print_at_position(wifi_address, 2, 28);
+    }
     print_at_position("Waiting for", 28, 42);
     print_at_position("ROS Agent", 34, 54);
     oled_wrapper->finalize();
@@ -542,10 +450,6 @@ void OLEDLayout::draw_bitmap_1bpp(const uint8_t* bitmap, int width, int height, 
 }
 
 void OLEDLayout::draw_satellite_icon(int x, int y) { draw_bitmap_1bpp(SATELLITE_ICON_14X10, 14, 10, x, y); }
-
-void OLEDLayout::draw_clock_icon(int x, int y) { draw_bitmap_1bpp(CLOCK_ICON_8X8, 8, 8, x, y); }
-
-void OLEDLayout::draw_imu_axis_icon(int x, int y) { draw_bitmap_1bpp(IMU_AXIS_ICON_16X16, 16, 16, x, y); }
 
 void OLEDLayout::draw_temp_pressure_icon(int x, int y) { draw_bitmap_1bpp(TEMP_PRESS_ICON_16X16, 16, 16, x, y); }
 

@@ -15,6 +15,7 @@
 #include "microros_utils.hpp"
 #include "oled_layout.hpp"
 #include "storage.hpp"
+#include "wifi_handler.hpp"
 
 LOG_MODULE_DECLARE(all_sensors_module, LOG_LEVEL_DBG);
 
@@ -27,11 +28,18 @@ void NodeCallbacks::initialize(const Context& context) {
 }
 
 void NodeCallbacks::handleExecutorIteration() {
-    if (!initialized_ || ctx_.oled_layout == nullptr || ctx_.oled_view_switch_request == nullptr) {
+    if (!initialized_ || ctx_.oled_layout == nullptr) {
         return;
     }
 
-    if (atomic_cas(ctx_.oled_view_switch_request, 1, 0)) {
+    static int64_t next_wifi_refresh = 0;
+    const int64_t now = k_uptime_get();
+    if (now >= next_wifi_refresh) {
+        WifiHandler::updateDisplay(*ctx_.oled_layout);
+        next_wifi_refresh = now + 1000;
+    }
+
+    if (ctx_.oled_view_switch_request != nullptr && atomic_cas(ctx_.oled_view_switch_request, 1, 0)) {
         LOG_INF("OLED button view switch");
         ctx_.oled_layout->next_view();
     }
@@ -107,9 +115,8 @@ void NodeCallbacks::bno055ImuTimerCallback(rcl_timer_t* timer, int64_t last_call
             ctx_.bno055->msg.orientation.z);
 
     char buffer[64];
-    ctx_.oled_layout->display_imu_orientation(ctx_.bno055->msg.orientation.x, ctx_.bno055->msg.orientation.y,
-                                              ctx_.bno055->msg.orientation.z);
-    ctx_.oled_layout->finalize_screen();
+    ctx_.oled_layout->display_imu(OLEDLayout::View::BNO055, ctx_.bno055->msg.orientation.x,
+                                 ctx_.bno055->msg.orientation.y, ctx_.bno055->msg.orientation.z);
     memset(buffer, 0, sizeof(buffer));
     snprintf(buffer, sizeof(buffer), "bno055 X=%.3f Y=%.3f Z=%.3f", ctx_.bno055->msg.orientation.x,
              ctx_.bno055->msg.orientation.y, ctx_.bno055->msg.orientation.z);
@@ -141,9 +148,8 @@ void NodeCallbacks::gnssPublishTimerCallback(rcl_timer_t* timer, int64_t last_ca
         if (should_publish) {
             RCSOFTCHECK(rcl_publish(&ctx_.mtk3333->publisher, &snapshot, NULL));
             if (ctx_.oled_layout != nullptr) {
-                ctx_.oled_layout->display_mtk3333_location(snapshot.latitude, snapshot.longitude, snapshot.altitude);
-                ctx_.oled_layout->display_mtk3333_satellites((int)atomic_get(&ctx_.mtk3333->satellites_tracked));
-                ctx_.oled_layout->finalize_screen();
+                ctx_.oled_layout->display_gps(OLEDLayout::View::MTK3333, snapshot.latitude, snapshot.longitude,
+                                             snapshot.altitude, (int)atomic_get(&ctx_.mtk3333->satellites_tracked));
             }
             if (ctx_.storage != nullptr) {
                 char buffer[128] = {0};
@@ -170,9 +176,8 @@ void NodeCallbacks::gnssPublishTimerCallback(rcl_timer_t* timer, int64_t last_ca
         if (should_publish) {
             RCSOFTCHECK(rcl_publish(&ctx_.ublox->publisher, &snapshot, NULL));
             if (ctx_.oled_layout != nullptr) {
-                ctx_.oled_layout->display_ublox_location(snapshot.latitude, snapshot.longitude, snapshot.altitude);
-                ctx_.oled_layout->display_ublox_satellites((int)atomic_get(&ctx_.ublox->satellites_tracked));
-                ctx_.oled_layout->finalize_screen();
+                ctx_.oled_layout->display_gps(OLEDLayout::View::UBLOX, snapshot.latitude, snapshot.longitude,
+                                             snapshot.altitude, (int)atomic_get(&ctx_.ublox->satellites_tracked));
             }
             if (ctx_.storage != nullptr) {
                 char buffer[128] = {0};
@@ -271,6 +276,11 @@ void NodeCallbacks::iim42652TimerCallback(rcl_timer_t* timer, int64_t last_call_
 
     LOG_DBG("IIM42652 accel x=%.3f y=%.3f z=%.3f", ctx_.iim42652->msg.linear_acceleration.x,
             ctx_.iim42652->msg.linear_acceleration.y, ctx_.iim42652->msg.linear_acceleration.z);
+    if (ctx_.oled_layout != nullptr) {
+        ctx_.oled_layout->display_imu(OLEDLayout::View::IIM42652, ctx_.iim42652->msg.linear_acceleration.x,
+                                     ctx_.iim42652->msg.linear_acceleration.y,
+                                     ctx_.iim42652->msg.linear_acceleration.z);
+    }
     char buffer[64];
     memset(buffer, 0, sizeof(buffer));
     snprintf(buffer, sizeof(buffer), "iim42652 X=%.3f Y=%.3f Z=%.3f", ctx_.iim42652->msg.linear_acceleration.x,
