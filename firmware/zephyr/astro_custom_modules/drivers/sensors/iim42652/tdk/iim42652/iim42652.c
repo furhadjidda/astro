@@ -8,12 +8,8 @@
 #include "iim42652.h"
 #include "iim42652_conversion.h"
 
-#include <math.h>
 #include <zephyr/drivers/gpio.h>
 
-#ifndef M_PI
-#define M_PI 3.14159265358979323846f
-#endif
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/logging/log.h>
@@ -569,36 +565,23 @@ static int iim42652_attr_set(const struct device* dev, enum sensor_channel chan,
     return -ENOTSUP;
 }
 
-static void float_to_sensor_value(float f, struct sensor_value* v) {
-    /* Zephyr sensor_value requires val1 and val2 to have the same sign,
-     * with val2 representing the *unsigned* fractional part (0..999999).
-     * Casting a negative float like -0.5 gives val1=0, val2=-500000 which
-     * violates the contract and causes sensor_value_to_double() to return 0
-     * for all values in (-1, 0).  Use truncation toward -infinity instead. */
-    v->val1 = (int32_t)floorf(f);
-    v->val2 = (int32_t)((f - (float)v->val1) * 1000000.0f);
-}
-
 static int iim42652_channel_get(const struct device* dev, enum sensor_channel chan, struct sensor_value* val) {
     struct iim42652_data* data = dev->data;
 
-    if (chan == SENSOR_CHAN_ACCEL_XYZ) {
-        float_to_sensor_value(data->acc.x, &val[0]);
-        float_to_sensor_value(data->acc.y, &val[1]);
-        float_to_sensor_value(data->acc.z, &val[2]);
-        return 0;
-    }
-
-    if (chan == SENSOR_CHAN_GYRO_XYZ) {
-        float_to_sensor_value(data->gyro.x, &val[0]);
-        float_to_sensor_value(data->gyro.y, &val[1]);
-        float_to_sensor_value(data->gyro.z, &val[2]);
+    if (chan == SENSOR_CHAN_ACCEL_XYZ || chan == SENSOR_CHAN_GYRO_XYZ) {
+        const struct iim42652_vector3_data* vector = chan == SENSOR_CHAN_ACCEL_XYZ ? &data->acc : &data->gyro;
+        const float values[] = {vector->x, vector->y, vector->z};
+        for (int i = 0; i < 3; i++) {
+            int ret = sensor_value_from_float(&val[i], values[i]);
+            if (ret != 0) {
+                return ret;
+            }
+        }
         return 0;
     }
 
     if (chan == SENSOR_CHAN_AMBIENT_TEMP) {
-        float_to_sensor_value(data->temperature, &val[0]);
-        return 0;
+        return sensor_value_from_float(&val[0], data->temperature);
     }
 
     return -ENOTSUP;
@@ -728,12 +711,16 @@ static int iim42652_init(const struct device* dev) {
         ret = temperature_enable(dev);
         if (ret != 0) return ret;
 
-        /* Set default ODR: 100 Hz for both accel and gyro.
-         * Without an explicit ODR write the sensor powers up at hardware-reset
-         * default (1 kHz), but leaving it unconfigured means sample_fetch's
-         * DRDY gate is the only protection — an explicit rate is safer. */
-        set_accel_frequency(dev, IIM42652_ACCEL_CONFIG0_ODR_1_KHZ);
-        set_gyro_frequency(dev, IIM42652_ACCEL_CONFIG0_ODR_1_KHZ);
+        ret = set_accel_frequency(dev, IIM42652_ACCEL_CONFIG0_ODR_100_HZ);
+        if (ret != 0) {
+            LOG_ERR("Failed to set accelerometer ODR: %d", ret);
+            return ret;
+        }
+        ret = set_gyro_frequency(dev, IIM42652_GYRO_CONFIG0_ODR_100_HZ);
+        if (ret != 0) {
+            LOG_ERR("Failed to set gyroscope ODR: %d", ret);
+            return ret;
+        }
 
         /* Gyro needs 45ms minimum on-time before first valid sample (datasheet) */
         k_msleep(50);
