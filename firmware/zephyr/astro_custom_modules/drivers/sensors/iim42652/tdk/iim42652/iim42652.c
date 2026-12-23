@@ -6,6 +6,7 @@
 #define DT_DRV_COMPAT tdk_iim42652
 
 #include "iim42652.h"
+#include "iim42652_conversion.h"
 
 #include <math.h>
 #include <zephyr/drivers/gpio.h>
@@ -631,11 +632,11 @@ static int iim42652_sample_fetch(const struct device* dev, enum sensor_channel c
     int16_t gy = (int16_t)((raw[10] << 8) | raw[11]);
     int16_t gz = (int16_t)((raw[12] << 8) | raw[13]);
     /* FSR ±2000 dps default: 16.4 LSB/(dps) */
-    data->gyro.x = (float)gx / 16.4f;
-    data->gyro.y = (float)gy / 16.4f;
-    data->gyro.z = (float)gz / 16.4f;
+    data->gyro.x = iim42652_gyro_raw_to_rad_s(gx, 16.4f);
+    data->gyro.y = iim42652_gyro_raw_to_rad_s(gy, 16.4f);
+    data->gyro.z = iim42652_gyro_raw_to_rad_s(gz, 16.4f);
 
-    LOG_DBG("IIM42652 accel %.3f %.3f %.3f m/s2  gyro %.2f %.2f %.2f dps", data->acc.x, data->acc.y, data->acc.z,
+    LOG_DBG("IIM42652 accel %.3f %.3f %.3f m/s2  gyro %.2f %.2f %.2f rad/s", data->acc.x, data->acc.y, data->acc.z,
             data->gyro.x, data->gyro.y, data->gyro.z);
 
     return 0;
