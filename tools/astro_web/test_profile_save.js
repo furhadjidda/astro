@@ -8,6 +8,7 @@ const html = fs.readFileSync(path.join(__dirname, "static/index.html"), "utf8");
 const save = html.slice(html.indexOf("async function saveS()"), html.indexOf("\nasync function run(a)"));
 const run = html.slice(html.indexOf("async function run(a)"), html.indexOf("const cancel="));
 const fields = html.slice(html.indexOf("const GROUPS="), html.indexOf("\nfunction buildForm()"));
+const namespaceSync = html.slice(html.indexOf("const MODEL_NAMESPACES="), html.indexOf("const MODEL_IMAGES="));
 const read = html.slice(html.indexOf("const readS="), html.indexOf(";async function saveS()"));
 
 function setup(failSave) {
@@ -65,6 +66,14 @@ test("the RealSense checkbox is included in the saved profile", () => {
     assert.equal(context.readProfile().realsense, false);
     elements.s_realsense.checked = true;
     assert.equal(context.readProfile().realsense, true);
+});
+
+test("the robot model selects its namespace default without replacing a custom namespace", () => {
+    const context = {};
+    vm.runInNewContext(`${namespaceSync}; globalThis.sync=namespaceAfterModelChange;`, context);
+    assert.equal(context.sync("robot_waffle_1", "waffle", "burger"), "robot_burger_1");
+    assert.equal(context.sync("robot1", "waffle", "burger"), "robot_burger_1");
+    assert.equal(context.sync("custom_robot", "waffle", "burger"), "custom_robot");
 });
 
 test("deployment fields are grouped without losing profile values", () => {

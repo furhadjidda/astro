@@ -63,6 +63,9 @@ the screenshot shows the previous layout.
 Open **Deploy**, enter the robot host/IP and SSH user, choose the robot model,
 choose the connected RAK firmware device (**RAK19001** or **RAK19007**),
 then review the transport, ports, ROS domain, sensors, and repository paths.
+The ROS namespace defaults to `robot_waffle_1` for Waffle or
+`robot_burger_1` for Burger and follows model changes while it still contains
+the previous default. The namespace remains editable for custom setups.
 Images beside the robot model and firmware selectors reflect the current
 profile selections.
 Related settings are grouped under **micro-ROS**, **LiDAR**, **OAK-D camera**, **RealSense camera**,

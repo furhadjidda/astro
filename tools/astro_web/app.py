@@ -22,7 +22,7 @@ DEFAULTS = {
     "user": "ubuntu",
     "model": "waffle",
     "firmware_device": "/dev/rak_19001_esp32s3",
-    "namespace": "robot1",
+    "namespace": "robot_waffle_1",
     "flash": False,
     "remote_dir": "astro-robot",
     "lidar": "c1",
