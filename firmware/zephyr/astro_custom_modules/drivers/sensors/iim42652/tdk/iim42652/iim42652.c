@@ -6,13 +6,13 @@
 #define DT_DRV_COMPAT tdk_iim42652
 
 #include "iim42652.h"
-#include "iim42652_conversion.h"
 
 #include <zephyr/drivers/gpio.h>
-
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/drivers/sensor.h>
 #include <zephyr/logging/log.h>
+
+#include "iim42652_conversion.h"
 
 LOG_MODULE_REGISTER(IIM42652, CONFIG_SENSOR_LOG_LEVEL);
 
@@ -51,6 +51,13 @@ static int read_register(const struct device* dev, uint8_t reg_addr, uint8_t* re
         return ret;
     }
     return 0;
+}
+
+static bool iim42652_is_suspect_read(const uint8_t raw[14])
+{
+    return raw[8] == 0xFF && raw[9] == 0xFF &&
+           raw[10] == 0xFF && raw[11] == 0xFF &&
+           raw[12] == 0xFF && raw[13] == 0xFF;
 }
 
 static int get_device_id(const struct device* dev, uint8_t* device_id) {
@@ -602,6 +609,7 @@ static int iim42652_sample_fetch(const struct device* dev, enum sensor_channel c
      * Detect this and recover the bus inline with one retry before giving up. */
     uint8_t raw[14];
     ret = read_register(dev, IIM42652_REG_TEMP_DATA1_UI, raw, sizeof(raw));
+
     if (ret == -EFAULT) {
         LOG_WRN("IIM42652 I2C error %d — attempting bus recovery", ret);
         int rc = i2c_recover_bus(config->i2c_bus.bus);
@@ -615,6 +623,14 @@ static int iim42652_sample_fetch(const struct device* dev, enum sensor_channel c
             } else {
                 LOG_INF("IIM42652 recovered from bus error");
             }
+        }
+    }
+
+    if (ret == 0 && iim42652_is_suspect_read(raw)) {
+        LOG_WRN("Suspect IMU read, retrying");
+        ret = read_register(dev, IIM42652_REG_TEMP_DATA1_UI, raw, sizeof(raw));
+        if (ret == 0 && iim42652_is_suspect_read(raw)) {
+            ret = -EIO;
         }
     }
 
