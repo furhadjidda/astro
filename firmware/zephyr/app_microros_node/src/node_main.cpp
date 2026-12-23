@@ -178,7 +178,7 @@ static void executor_thread_entry(void* a, void* b, void* c) {
     while (1) {
         rclc_executor_spin_some(&executor, RCL_MS_TO_NS(10));
         NodeCallbacks::handleExecutorIteration();
-        k_sleep(K_MSEC(50));
+        k_sleep(K_MSEC(2));
     }
 }
 
