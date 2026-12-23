@@ -92,7 +92,7 @@
         compatible = "st,lps22hb-press";
         reg = <0x5c>;
         label = "LPS22HB";
-        status = "disabled";
+        status = "okay";
     };
 };
 
