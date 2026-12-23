@@ -26,6 +26,8 @@ struct iim42652_config {
 
 struct iim42652_data {
     struct k_mutex bus_lock;
+    unsigned int accel_range;
+    unsigned int gyro_range;
     struct iim42652_vector3_data acc;
     struct iim42652_vector3_data gyro;
     float temperature;
@@ -275,59 +277,85 @@ static int get_temperature(const struct device* dev, float* temperature) {
 }
 
 static int set_accel_fsr(const struct device* dev, IIM42652_ACCEL_CONFIG0_FS_SEL_t accel_fsr_g) {
+    struct iim42652_data* data = dev->data;
     uint8_t accel_cfg_0_reg;
 
+    k_mutex_lock(&data->bus_lock, K_FOREVER);
     int ret = read_register(dev, IIM42652_REG_ACCEL_CONFIG0, &accel_cfg_0_reg, 1);
     if (ret != 0) {
+        k_mutex_unlock(&data->bus_lock);
         return ret;
     }
 
     accel_cfg_0_reg &= (uint8_t)~BIT_ACCEL_CONFIG0_FS_SEL_MASK;
     accel_cfg_0_reg |= (uint8_t)accel_fsr_g;
 
-    return write_register(dev, IIM42652_REG_ACCEL_CONFIG0, &accel_cfg_0_reg, 1);
+    ret = write_register(dev, IIM42652_REG_ACCEL_CONFIG0, &accel_cfg_0_reg, 1);
+    if (ret == 0) {
+        data->accel_range = (unsigned int)accel_fsr_g >> BIT_ACCEL_CONFIG0_FS_SEL_POS;
+    }
+    k_mutex_unlock(&data->bus_lock);
+    return ret;
 }
 
 static int set_accel_frequency(const struct device* dev, IIM42652_ACCEL_CONFIG0_ODR_t frequency) {
+    struct iim42652_data* data = dev->data;
     uint8_t accel_cfg_0_reg;
 
+    k_mutex_lock(&data->bus_lock, K_FOREVER);
     int ret = read_register(dev, IIM42652_REG_ACCEL_CONFIG0, &accel_cfg_0_reg, 1);
     if (ret != 0) {
+        k_mutex_unlock(&data->bus_lock);
         return ret;
     }
 
     accel_cfg_0_reg &= (uint8_t)~BIT_ACCEL_CONFIG0_ODR_MASK;
     accel_cfg_0_reg |= (uint8_t)frequency;
 
-    return write_register(dev, IIM42652_REG_ACCEL_CONFIG0, &accel_cfg_0_reg, 1);
+    ret = write_register(dev, IIM42652_REG_ACCEL_CONFIG0, &accel_cfg_0_reg, 1);
+    k_mutex_unlock(&data->bus_lock);
+    return ret;
 }
 
 static int set_gyro_fsr(const struct device* dev, IIM42652_GYRO_CONFIG0_FS_SEL_t gyro_fsr_dps) {
+    struct iim42652_data* data = dev->data;
     uint8_t gyro_cfg_0_reg;
 
+    k_mutex_lock(&data->bus_lock, K_FOREVER);
     int ret = read_register(dev, IIM42652_REG_GYRO_CONFIG0, &gyro_cfg_0_reg, 1);
     if (ret != 0) {
+        k_mutex_unlock(&data->bus_lock);
         return ret;
     }
 
     gyro_cfg_0_reg &= (uint8_t)~BIT_GYRO_CONFIG0_FS_SEL_MASK;
     gyro_cfg_0_reg |= (uint8_t)gyro_fsr_dps;
 
-    return write_register(dev, IIM42652_REG_GYRO_CONFIG0, &gyro_cfg_0_reg, 1);
+    ret = write_register(dev, IIM42652_REG_GYRO_CONFIG0, &gyro_cfg_0_reg, 1);
+    if (ret == 0) {
+        data->gyro_range = (unsigned int)gyro_fsr_dps >> BIT_GYRO_CONFIG0_FS_SEL_POS;
+    }
+    k_mutex_unlock(&data->bus_lock);
+    return ret;
 }
 
 static int set_gyro_frequency(const struct device* dev, IIM42652_GYRO_CONFIG0_ODR_t frequency) {
+    struct iim42652_data* data = dev->data;
     uint8_t gyro_cfg_0_reg;
 
+    k_mutex_lock(&data->bus_lock, K_FOREVER);
     int ret = read_register(dev, IIM42652_REG_GYRO_CONFIG0, &gyro_cfg_0_reg, 1);
     if (ret != 0) {
+        k_mutex_unlock(&data->bus_lock);
         return ret;
     }
 
     gyro_cfg_0_reg &= (uint8_t)~BIT_GYRO_CONFIG0_ODR_MASK;
     gyro_cfg_0_reg |= (uint8_t)frequency;
 
-    return write_register(dev, IIM42652_REG_GYRO_CONFIG0, &gyro_cfg_0_reg, 1);
+    ret = write_register(dev, IIM42652_REG_GYRO_CONFIG0, &gyro_cfg_0_reg, 1);
+    k_mutex_unlock(&data->bus_lock);
+    return ret;
 }
 
 static int wake_on_motion_configuration(const struct device* dev, uint8_t x_th, uint8_t y_th, uint8_t z_th) {
@@ -584,9 +612,7 @@ static int iim42652_sample_fetch(const struct device* dev, enum sensor_channel c
     k_mutex_lock(&data->bus_lock, K_FOREVER);
 
     /* Burst-read temp + accel + gyro in a single I2C transaction (0x1D–0x2A,
-     * 14 bytes) so accel and gyro always come from the same latch cycle.
-     * The mutex prevents any other driver on the shared i2c0 bus from
-     * interleaving between the two transfers.
+     * 14 bytes). The mutex also protects the configured conversion ranges.
      *
      * On ESP32 the I2C peripheral can get stuck in a bad state (hardware
      * errata) causing -EFAULT (-14) after several minutes of operation.
@@ -609,8 +635,8 @@ static int iim42652_sample_fetch(const struct device* dev, enum sensor_channel c
         }
     }
 
-    k_mutex_unlock(&data->bus_lock);
     if (ret != 0) {
+        k_mutex_unlock(&data->bus_lock);
         return ret;
     }
 
@@ -622,19 +648,19 @@ static int iim42652_sample_fetch(const struct device* dev, enum sensor_channel c
     int16_t ax = (int16_t)((raw[2] << 8) | raw[3]);
     int16_t ay = (int16_t)((raw[4] << 8) | raw[5]);
     int16_t az = (int16_t)((raw[6] << 8) | raw[7]);
-    /* FSR ±16g default: 2048 LSB/g */
-    data->acc.x = (float)ax / 2048.0f * 9.80665f;
-    data->acc.y = (float)ay / 2048.0f * 9.80665f;
-    data->acc.z = (float)az / 2048.0f * 9.80665f;
+    data->acc.x = iim42652_accel_raw_to_ms2(ax, data->accel_range);
+    data->acc.y = iim42652_accel_raw_to_ms2(ay, data->accel_range);
+    data->acc.z = iim42652_accel_raw_to_ms2(az, data->accel_range);
 
     /* Gyro: raw[8..13] = X1,X0,Y1,Y0,Z1,Z0 */
     int16_t gx = (int16_t)((raw[8] << 8) | raw[9]);
     int16_t gy = (int16_t)((raw[10] << 8) | raw[11]);
     int16_t gz = (int16_t)((raw[12] << 8) | raw[13]);
-    /* FSR ±2000 dps default: 16.4 LSB/(dps) */
-    data->gyro.x = iim42652_gyro_raw_to_rad_s(gx, 16.4f);
-    data->gyro.y = iim42652_gyro_raw_to_rad_s(gy, 16.4f);
-    data->gyro.z = iim42652_gyro_raw_to_rad_s(gz, 16.4f);
+    data->gyro.x = iim42652_gyro_raw_to_rad_s(gx, data->gyro_range);
+    data->gyro.y = iim42652_gyro_raw_to_rad_s(gy, data->gyro_range);
+    data->gyro.z = iim42652_gyro_raw_to_rad_s(gz, data->gyro_range);
+
+    k_mutex_unlock(&data->bus_lock);
 
     LOG_DBG("IIM42652 accel %.3f %.3f %.3f m/s2  gyro %.2f %.2f %.2f rad/s", data->acc.x, data->acc.y, data->acc.z,
             data->gyro.x, data->gyro.y, data->gyro.z);
@@ -688,6 +714,9 @@ static int iim42652_init(const struct device* dev) {
         if (ret != 0) {
             return ret;
         }
+        struct iim42652_data* data = dev->data;
+        data->accel_range = 0;
+        data->gyro_range = 0;
 
         /* Enable all sensors persistently — they stay on between fetches */
         ret = ex_idle(dev);
