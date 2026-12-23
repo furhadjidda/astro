@@ -374,6 +374,23 @@ running service's launch arguments. Changing the mode requires a deployment
 or service recreation. Existing overlay baselines must be reinitialized after
 changing Compose or these camera settings.
 
+The RealSense D455 is also disabled by default in Docker deployment. The image
+already includes its driver; enable the existing RGB feed (640x480 at 15 FPS,
+depth and IMU disabled) on either robot model:
+
+```bash
+make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle ENABLE_REALSENSE=true
+# For Burger, use ROBOT_MODEL=burger instead.
+```
+
+`ENABLE_REALSENSE` works with `FLASH_FIRMWARE=1` and all overlay commands.
+It is independent of `ENABLE_OAK`: leave OAK disabled for a D455-only deployment,
+or enable both if both cameras are attached. Keep the flags consistent for
+overlay operations and reinitialize existing baselines with `make overlay-init`.
+Changing the checkbox or flag requires deployment, not just `make restart`.
+In the WebUI, select **Deploy > RealSense camera > Enable RealSense D455**,
+then **Build & deploy**.
+
 The image is built on the desktop and transferred to the Pi. The Pi does not
 compile ROS 2 source packages.
 

@@ -15,7 +15,7 @@ default run command because it does not provide user authentication.
 - **ROS 2 inspection**: list nodes and typed topics, inspect topic metadata,
   measure publish rate, and echo one message.
 - **Deployment profile**: configure the robot host/IP, SSH user, robot model,
-  RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, Foxglove, remote
+  RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, RealSense D455, Foxglove, remote
   directory, and additional make variables.
 - **Robot health and power**: read CPU load, disk usage, memory, temperature,
   and uptime; request a reboot or shutdown.
@@ -65,7 +65,7 @@ choose the connected RAK firmware device (**RAK19001** or **RAK19007**),
 then review the transport, ports, ROS domain, sensors, and repository paths.
 Images beside the robot model and firmware selectors reflect the current
 profile selections.
-Related settings are grouped under **micro-ROS**, **LiDAR**, **OAK-D camera**,
+Related settings are grouped under **micro-ROS**, **LiDAR**, **OAK-D camera**, **RealSense camera**,
 **Visualization**, **Firmware**, and **Paths and build**.
 The repository path `.` automatically selects the checkout containing the
 running webapp, regardless of its mount location. The firmware app path is
@@ -83,6 +83,15 @@ The bridge listens on the Pi's loopback interface; see the
 [Foxglove connection instructions](../../ros2/README.md#foxglove-bridge).
 If `ENABLE_FOXGLOVE` is set in extra make variables, remove it and use the
 checkbox instead.
+
+To deploy with a RealSense D455 on either Burger or Waffle, select
+**Enable RealSense D455** under **RealSense camera**, then **Build & deploy**.
+It defaults off for new and existing profiles and passes `ENABLE_REALSENSE`
+through both normal and firmware deployments. Use this checkbox rather than
+setting `ENABLE_REALSENSE` in extra make variables. The existing camera setup
+publishes RGB at 640x480/15 FPS; depth and IMU are disabled.
+OAK-D remains independent; uncheck **Enable OAK-D** for a D455-only robot.
+Changing camera options requires deployment; restarting alone does not apply them.
 
 The lidar selector currently passes `LIDAR_MODEL` to `make`, but the Makefile
 does not forward that value to the Pi's Compose invocation. A1 users must

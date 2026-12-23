@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import math
 import os
@@ -5,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import types
 import unittest
 from unittest.mock import patch
@@ -334,6 +336,60 @@ class PiMicroRosTest(unittest.TestCase):
                 self.assertIn(f"MICROROS_UDP_PORT='{port}'", command.stdout)
 
     @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
+    def test_realsense_deployment_for_both_models_and_camera_combinations(self):
+        if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
+            self.skipTest("Docker Compose plugin required")
+        env = os.environ.copy()
+        env.pop("ENABLE_REALSENSE", None)
+        for model in ("burger", "waffle"):
+            for enabled in (None, "false", "true"):
+                for oak in ("false", "true"):
+                    with self.subTest(model=model, enabled=enabled, oak=oak):
+                        settings = {**env, "ASTRO_ROBOT_MODEL": model, "ENABLE_OAK": oak}
+                        if enabled is not None:
+                            settings["ENABLE_REALSENSE"] = enabled
+                        config = subprocess.run(
+                            ["docker", "compose", "-f", str(ROS2 / "docker-compose.yml"), "config"],
+                            env=settings, capture_output=True, text=True, check=True,
+                        )
+                        service = yaml.safe_load(config.stdout)["services"]["ros"]
+                        self.assertEqual(service["environment"]["ASTRO_ROBOT_MODEL"], model)
+                        self.assertIn(f"enable_realsense:={enabled or 'false'}", service["command"])
+                        self.assertIn(f"enable_oak:={oak}", service["command"])
+
+    @unittest.skipUnless(shutil.which("make"), "make required")
+    def test_realsense_make_forwarding_and_validation(self):
+        env = os.environ.copy()
+        env.pop("ENABLE_REALSENSE", None)
+        with tempfile.TemporaryDirectory() as directory:
+            venv = Path(directory)
+            (venv / "bin").mkdir()
+            (venv / "bin/activate").touch()
+            for enabled in (None, "false", "true"):
+                for target in ("deploy", "logs", "overlay-init", "overlay-deploy", "overlay-reset"):
+                    for flash in (False, True) if target == "deploy" else (False,):
+                        with self.subTest(enabled=enabled, target=target, flash=flash):
+                            args = ["make", "-C", str(ROS2), "-n", target, "PI=pi.local"]
+                            if enabled is not None:
+                                args.append(f"ENABLE_REALSENSE={enabled}")
+                            if flash:
+                                args.extend([
+                                    "FLASH_FIRMWARE=1", f"ZEPHYR_VENV={venv}",
+                                    f"ZEPHYR_SDK_INSTALL_DIR={venv}",
+                                ])
+                            result = subprocess.run(
+                                args, env=env, capture_output=True, text=True, check=True,
+                            )
+                            quote = "'" if target == "logs" or (target == "deploy" and not flash) else '"'
+                            self.assertIn(f"ENABLE_REALSENSE={quote}{enabled or 'false'}{quote}", result.stdout)
+        invalid = subprocess.run(
+            ["make", "-C", str(ROS2), "-n", "deploy", "PI=pi.local", "ENABLE_REALSENSE=maybe"],
+            env=env, capture_output=True, text=True,
+        )
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("ENABLE_REALSENSE must be true or false", invalid.stderr)
+
+    @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
     def test_oak_deployment_defaults_and_modes(self):
         if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
             self.skipTest("Docker Compose plugin required")
@@ -366,6 +422,55 @@ class PiMicroRosTest(unittest.TestCase):
                 env=env, capture_output=True, text=True,
             )
             self.assertNotEqual(result.returncode, 0)
+
+    def test_remote_firmware_and_overlay_scripts_apply_realsense_selection(self):
+        for model in ("burger", "waffle"):
+            for enabled in ("false", "true"):
+                for script in ("flash-on-pi.sh", "overlay-apply-on-pi.sh"):
+                    with self.subTest(model=model, enabled=enabled, script=script), \
+                            tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory)
+                        compose = root / "docker-compose.yml"
+                        compose.write_text("services: {}\n")
+                        (root / "docker-compose.test-build.yml").write_text(compose.read_text())
+                        docker = root / "docker"
+                        docker.write_text(
+                            "#!/bin/bash\n"
+                            'printf "%s %s %s\\n" "$ENABLE_REALSENSE" "$ASTRO_ROBOT_MODEL" "$*" >> "$DOCKER_LOG"\n'
+                            'case "$*" in\n'
+                            '  "image inspect "*|"inspect "*) echo expected-image ;;\n'
+                            '  *--check) echo test-build ;;\n'
+                            '  *" ps -q ros"|*" ps -aq ros") echo test-container ;;\n'
+                            "esac\n"
+                        )
+                        docker.chmod(0o755)
+                        if script == "flash-on-pi.sh":
+                            args = [
+                                str(root), "test-image", "test-flasher", "test-build",
+                                "10", "rmw_cyclonedds_cpp", model, "8888", "/dev/null",
+                                "false", "rgb", "robot1", "false", enabled,
+                            ]
+                        else:
+                            args = [
+                                str(root), "test-image", "10", "rmw_cyclonedds_cpp",
+                                model, "udp", "8888", "expected-image",
+                                hashlib.sha256(compose.read_bytes()).hexdigest(),
+                                "reset", "false", "rgb", "robot1", "false", enabled,
+                            ]
+                        env = {
+                            **os.environ, "HOME": str(root),
+                            "PATH": f"{root}:{os.environ['PATH']}",
+                            "DOCKER_LOG": str(root / "docker.log"),
+                            "ENABLE_REALSENSE": "not-the-selected-value",
+                        }
+                        subprocess.run(
+                            ["bash", str(ROS2 / "scripts" / script), *args],
+                            env=env, capture_output=True, text=True, check=True,
+                        )
+                        calls = (root / "docker.log").read_text().splitlines()
+                        startup = [call for call in calls if " up -d" in call]
+                        self.assertEqual(len(startup), 1)
+                        self.assertTrue(startup[0].startswith(f"{enabled} {model} compose "))
 
 
 if __name__ == "__main__":

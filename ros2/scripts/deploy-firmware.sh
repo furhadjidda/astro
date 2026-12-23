@@ -7,6 +7,7 @@ set -euo pipefail
 : "${MICROROS_UDP_PORT:?Set MICROROS_UDP_PORT}" "${FIRMWARE_DEVICE:?Set FIRMWARE_DEVICE}"
 : "${ENABLE_OAK:?Set ENABLE_OAK}" "${OAK_CAMERA_MODE:?Set OAK_CAMERA_MODE}"
 : "${ENABLE_FOXGLOVE:?Set ENABLE_FOXGLOVE}"
+: "${ENABLE_REALSENSE:?Set ENABLE_REALSENSE}"
 
 [[ "$ROS_DOMAIN_ID" == 10 ]] || { echo "RAK firmware uses ROS domain 10." >&2; exit 1; }
 [[ "$PI" =~ ^[a-zA-Z0-9._@:-]+$ && "$PI_USER" =~ ^[a-zA-Z0-9._-]*$ &&
@@ -17,6 +18,7 @@ case "$REMOTE_DIR" in
     /*|*..*) echo "REMOTE_DIR must be a simple path relative to the SSH home directory." >&2; exit 1 ;;
 esac
 [[ "$ENABLE_OAK" == true || "$ENABLE_OAK" == false ]] || { echo "ENABLE_OAK must be true or false." >&2; exit 1; }
+[[ "$ENABLE_REALSENSE" == true || "$ENABLE_REALSENSE" == false ]] || { echo "ENABLE_REALSENSE must be true or false." >&2; exit 1; }
 [[ "$ENABLE_FOXGLOVE" == true || "$ENABLE_FOXGLOVE" == false ]] || { echo "ENABLE_FOXGLOVE must be true or false." >&2; exit 1; }
 [[ "$OAK_CAMERA_MODE" == rgb || "$OAK_CAMERA_MODE" == rgbd ]] || { echo "OAK_CAMERA_MODE must be rgb or rgbd." >&2; exit 1; }
 
@@ -32,5 +34,5 @@ docker tag "$IMAGE" "$release_image"
 docker save "$release_image" "$flasher_image" | gzip | ssh "$target" "bash -o pipefail -c 'gzip -dc | docker load'"
 ssh "$target" "mkdir -p '$REMOTE_DIR' && cat > '$REMOTE_DIR/docker-compose.$build_id.yml'" < docker-compose.yml
 ssh "$target" bash -s -- "$REMOTE_DIR" "$release_image" "$flasher_image" "$build_id" \
-    "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$ROBOT_MODEL" "$MICROROS_UDP_PORT" "$FIRMWARE_DEVICE" "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" "$ENABLE_FOXGLOVE" \
+    "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$ROBOT_MODEL" "$MICROROS_UDP_PORT" "$FIRMWARE_DEVICE" "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" "$ENABLE_FOXGLOVE" "$ENABLE_REALSENSE" \
     < scripts/flash-on-pi.sh

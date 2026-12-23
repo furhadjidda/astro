@@ -14,4 +14,4 @@ services:
     volumes:
       - /dev:/dev
       - /run/udev:/run/udev:ro
-    command: ["ros2", "launch", "robot_bringup", "robot_base.launch.py", "robot_namespace:=${ASTRO_ROBOT_NAMESPACE:-robot1}", "enable_realsense:=false", "enable_oak:=${ENABLE_OAK:-false}", "enable_foxglove:=${ENABLE_FOXGLOVE:-false}", "oak_camera_mode:=${OAK_CAMERA_MODE:-rgb}", "lidar_model:=${LIDAR_MODEL:-c1}", "microros_transport:=${MICROROS_TRANSPORT:-udp}", "microros_udp_port:=${MICROROS_UDP_PORT:-8888}"]
+    command: ["ros2", "launch", "robot_bringup", "robot_base.launch.py", "robot_namespace:=${ASTRO_ROBOT_NAMESPACE:-robot1}", "enable_realsense:=${ENABLE_REALSENSE:-false}", "enable_oak:=${ENABLE_OAK:-false}", "enable_foxglove:=${ENABLE_FOXGLOVE:-false}", "oak_camera_mode:=${OAK_CAMERA_MODE:-rgb}", "lidar_model:=${LIDAR_MODEL:-c1}", "microros_transport:=${MICROROS_TRANSPORT:-udp}", "microros_udp_port:=${MICROROS_UDP_PORT:-8888}"]

@@ -52,6 +52,45 @@ class FoxgloveDeploymentTest(unittest.TestCase):
                         self.assertEqual(raised.exception.status_code, 400)
 
 
+class RealSenseDeploymentTest(unittest.TestCase):
+    def test_existing_profile_defaults_off_and_saves_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "settings.json"
+            config.write_text('{"model": "burger", "oak": true}')
+            with patch.object(app, "CFG", config):
+                self.assertIs(app.get_settings()["realsense"], False)
+                self.assertIs(app.put_settings({"realsense": True})["realsense"], True)
+                self.assertIs(json.loads(config.read_text())["realsense"], True)
+                self.assertIs(app.get_settings()["oak"], True)
+                self.assertIs(app.put_settings({"realsense": False})["realsense"], False)
+
+    def test_deploy_passes_option_for_both_models_with_or_without_firmware(self):
+        for model in ("burger", "waffle"):
+            for enabled in (False, True):
+                for flash in (False, True):
+                    with self.subTest(model=model, enabled=enabled, flash=flash):
+                        settings = {
+                            **app.DEFAULTS, "model": model,
+                            "realsense": enabled, "flash": flash,
+                        }
+                        args = app.COMMANDS["deploy"][1](settings)
+                        self.assertIn(f"ENABLE_REALSENSE={str(enabled).lower()}", args)
+                        self.assertIn(f"ROBOT_MODEL={model}", args)
+                        self.assertEqual("FLASH_FIRMWARE=1" in args, flash)
+
+    def test_invalid_or_conflicting_option_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "CFG", Path(directory) / "settings.json"):
+                for body in (
+                    {"realsense": "false"}, {"realsense": 1},
+                    {"extra_make": "ENABLE_REALSENSE=true"},
+                ):
+                    with self.subTest(body=body):
+                        with self.assertRaises(HTTPException) as raised:
+                            app.put_settings(body)
+                        self.assertEqual(raised.exception.status_code, 400)
+
+
 class FirmwareDeviceTest(unittest.TestCase):
     def test_selected_device_is_used_by_deploy_and_usb_flash(self):
         for device in app.FIRMWARE_DEVICES:

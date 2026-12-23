@@ -28,9 +28,10 @@ esac
   echo "ROBOT_NAMESPACE must be a valid ROS namespace." >&2; exit 1;
 }
 case "$ENABLE_OAK" in true|false) ;; *) echo "ENABLE_OAK must be true or false." >&2; exit 1 ;; esac
+case "$ENABLE_REALSENSE" in true|false) ;; *) echo "ENABLE_REALSENSE must be true or false." >&2; exit 1 ;; esac
 case "$ENABLE_FOXGLOVE" in true|false) ;; *) echo "ENABLE_FOXGLOVE must be true or false." >&2; exit 1 ;; esac
 case "$OAK_CAMERA_MODE" in rgb|rgbd) ;; *) echo "OAK_CAMERA_MODE must be rgb or rgbd." >&2; exit 1 ;; esac
-compose="IMAGE='$IMAGE' ROS_DOMAIN_ID='$ROS_DOMAIN_ID' RMW_IMPLEMENTATION='$RMW_IMPLEMENTATION' ASTRO_ROBOT_MODEL='$ROBOT_MODEL' ASTRO_ROBOT_NAMESPACE='$ROBOT_NAMESPACE' MICROROS_TRANSPORT='$MICROROS_TRANSPORT' MICROROS_UDP_PORT='$MICROROS_UDP_PORT' ENABLE_OAK='$ENABLE_OAK' OAK_CAMERA_MODE='$OAK_CAMERA_MODE' ENABLE_FOXGLOVE='$ENABLE_FOXGLOVE' docker compose --project-name astro --file '$REMOTE_DIR/docker-compose.yml'"
+compose="IMAGE='$IMAGE' ROS_DOMAIN_ID='$ROS_DOMAIN_ID' RMW_IMPLEMENTATION='$RMW_IMPLEMENTATION' ASTRO_ROBOT_MODEL='$ROBOT_MODEL' ASTRO_ROBOT_NAMESPACE='$ROBOT_NAMESPACE' MICROROS_TRANSPORT='$MICROROS_TRANSPORT' MICROROS_UDP_PORT='$MICROROS_UDP_PORT' ENABLE_OAK='$ENABLE_OAK' OAK_CAMERA_MODE='$OAK_CAMERA_MODE' ENABLE_REALSENSE='$ENABLE_REALSENSE' ENABLE_FOXGLOVE='$ENABLE_FOXGLOVE' docker compose --project-name astro --file '$REMOTE_DIR/docker-compose.yml'"
 image_format='{{.Os}}/{{.Architecture}} {{json .RootFS}} {{json .Config}}'
 
 current_baseline() {
@@ -38,7 +39,8 @@ current_baseline() {
   baseline="$(<"$root/current")"
   test -d "$baseline" && test -f "$baseline/image-id" && test -f "$baseline/image-fingerprint" &&
     test -f "$baseline/robot-model" && test -f "$baseline/microros-transport" && test -f "$baseline/microros-port" &&
-    test -f "$baseline/enable-oak" && test -f "$baseline/oak-camera-mode" && test -f "$baseline/enable-foxglove" || {
+    test -f "$baseline/enable-oak" && test -f "$baseline/oak-camera-mode" && test -f "$baseline/enable-foxglove" &&
+    test -f "$baseline/enable-realsense" || {
     echo "Overlay baseline is incomplete; run make overlay-init again." >&2; exit 1;
   }
   [[ "$(<"$baseline/target")" == "$target" && "$(<"$baseline/remote-dir")" == "$REMOTE_DIR" &&
@@ -46,6 +48,7 @@ current_baseline() {
      "$(<"$baseline/rmw")" == "$RMW_IMPLEMENTATION" && "$(<"$baseline/robot-model")" == "$ROBOT_MODEL" &&
      "$(<"$baseline/microros-transport")" == "$MICROROS_TRANSPORT" && "$(<"$baseline/microros-port")" == "$MICROROS_UDP_PORT" &&
      "$(<"$baseline/enable-oak")" == "$ENABLE_OAK" && "$(<"$baseline/oak-camera-mode")" == "$OAK_CAMERA_MODE" &&
+     "$(<"$baseline/enable-realsense")" == "$ENABLE_REALSENSE" &&
      "$(<"$baseline/enable-foxglove")" == "$ENABLE_FOXGLOVE" ]] || {
     echo "Target, image, remote directory, ROS environment, robot model, camera, or Foxglove settings differ from the baseline." >&2; exit 1;
   }
@@ -101,7 +104,7 @@ case "${1:-}" in
       REMOTE_DIR="$REMOTE_DIR" ROS_DOMAIN_ID="$ROS_DOMAIN_ID" \
       RMW_IMPLEMENTATION="$RMW_IMPLEMENTATION" ROBOT_MODEL="$ROBOT_MODEL" ROBOT_NAMESPACE="$ROBOT_NAMESPACE" MICROROS_TRANSPORT="$MICROROS_TRANSPORT" \
       MICROROS_UDP_PORT="$MICROROS_UDP_PORT" BUILD_JOBS="$BUILD_JOBS" \
-      ENABLE_OAK="$ENABLE_OAK" OAK_CAMERA_MODE="$OAK_CAMERA_MODE" ENABLE_FOXGLOVE="$ENABLE_FOXGLOVE" \
+      ENABLE_OAK="$ENABLE_OAK" OAK_CAMERA_MODE="$OAK_CAMERA_MODE" ENABLE_REALSENSE="$ENABLE_REALSENSE" ENABLE_FOXGLOVE="$ENABLE_FOXGLOVE" \
       PARALLEL_WORKERS="$PARALLEL_WORKERS" UDEV_RULES_DIR=udev-rules
     docker image inspect "$IMAGE" --format '{{.Id}}' > "$baseline/image-id"
     image_id="$(<"$baseline/image-id")"
@@ -115,6 +118,7 @@ case "${1:-}" in
     printf '%s\n' "$MICROROS_TRANSPORT" > "$baseline/microros-transport"
     printf '%s\n' "$MICROROS_UDP_PORT" > "$baseline/microros-port"
     printf '%s\n' "$ENABLE_OAK" > "$baseline/enable-oak"
+    printf '%s\n' "$ENABLE_REALSENSE" > "$baseline/enable-realsense"
     printf '%s\n' "$OAK_CAMERA_MODE" > "$baseline/oak-camera-mode"
     printf '%s\n' "$ENABLE_FOXGLOVE" > "$baseline/enable-foxglove"
     check_image
@@ -183,7 +187,7 @@ services:
       - --
 EOF
     ssh "$target" bash -s -- "$REMOTE_DIR" "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" \
-      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" deploy "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" "$ENABLE_FOXGLOVE" \
+      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" deploy "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" "$ENABLE_FOXGLOVE" "$ENABLE_REALSENSE" \
       < scripts/overlay-apply-on-pi.sh
     echo "Overlay deployed for: $packages"
     ;;
@@ -192,7 +196,7 @@ EOF
     current_baseline
     check_image allow-missing
     ssh "$target" bash -s -- "$REMOTE_DIR" "$IMAGE" "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" \
-      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" reset "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" "$ENABLE_FOXGLOVE" \
+      "$ROBOT_MODEL" "$MICROROS_TRANSPORT" "$MICROROS_UDP_PORT" "$checked_remote_id" "$checked_compose" reset "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" "$ENABLE_FOXGLOVE" "$ENABLE_REALSENSE" \
       < scripts/overlay-apply-on-pi.sh
     : > "$baseline/packages"
     echo "Baseline service restored. Overlay files were retained on the Pi."

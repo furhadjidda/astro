@@ -49,6 +49,7 @@ const GROUPS=[
   {title:'micro-ROS',description:'Agent transport; the UDP port applies to UDP. The ROS domain applies to the whole robot.',fields:[['transport','micro-ROS transport',['udp','serial']],['udp_port','UDP port','number'],['domain_id','ROS_DOMAIN_ID','number']]},
   {title:'LiDAR',description:'A1 selection requires manual deployment setup; see the console guide.',fields:[['lidar','Lidar model',['c1','a1']]]},
   {title:'OAK-D camera',description:'Enable the camera and select its pipeline.',fields:[['oak','Enable OAK-D','bool'],['oak_mode','OAK camera mode',['rgb','rgbd']]]},
+  {title:'RealSense camera',description:'D455 RGB feed on Burger or Waffle. Apply changes with Build & deploy.',fields:[['realsense','Enable RealSense D455','bool']]},
   {title:'Visualization',description:'Foxglove bridge and browser video settings.',fields:[['foxglove','Enable Foxglove bridge','bool'],['video_port','Video server port','number']]},
   {title:'Firmware',description:'Select the RAK device and whether to flash during deployment.',fields:[['firmware_device','RAK firmware device',[['/dev/rak_19001_esp32s3','RAK19001'],['/dev/rak_19007_esp32s3','RAK19007']]],['flash','Also flash Zephyr firmware','bool']]},
   {title:'Paths and build',description:'Deployment directories and additional make variables.',fields:[['remote_dir','Remote directory'],['repo','Repository path (. = this checkout)'],['fw_dir','Firmware app path (relative to repository)'],['extra_make','Extra make variables']]},

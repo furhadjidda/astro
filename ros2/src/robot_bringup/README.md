@@ -26,6 +26,15 @@ to use 115200 baud and the lidar's typical scan mode:
 ros2 launch robot_bringup robot_base.launch.py lidar_model:=a1
 ```
 
+### RealSense D455 camera
+
+Native bringup enables the existing D455 RGB feed by default (640x480 at 15 FPS,
+depth and IMU disabled). Docker deployment defaults it off; enable it for either
+Burger or Waffle with `make deploy ... ENABLE_REALSENSE=true`, or use the WebUI's
+**Enable RealSense D455** checkbox and **Build & deploy**.
+No separate image is needed: the runtime image already contains the driver.
+See the [deployment guide](../../README.md) for firmware and overlay workflows.
+
 ### OAK-D Lite camera
 
 Enable the OAK camera in place of RealSense for a normal RGB feed:

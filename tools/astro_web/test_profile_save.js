@@ -58,6 +58,15 @@ test("the Foxglove checkbox is included in the saved profile", () => {
     assert.equal(context.readProfile().foxglove, true);
 });
 
+test("the RealSense checkbox is included in the saved profile", () => {
+    const elements = {};
+    const context = {$: id => elements[id] ||= {value: "", checked: false}};
+    vm.runInNewContext(`${fields} ${read}; globalThis.readProfile=readS;`, context);
+    assert.equal(context.readProfile().realsense, false);
+    elements.s_realsense.checked = true;
+    assert.equal(context.readProfile().realsense, true);
+});
+
 test("deployment fields are grouped without losing profile values", () => {
     const elements = {};
     const context = {$: id => elements[id] ||= {value: "custom", checked: true}};
@@ -67,10 +76,11 @@ test("deployment fields are grouped without losing profile values", () => {
     assert.deepEqual([...keys].sort(), [
         "domain_id", "extra_make", "firmware_device", "flash", "foxglove", "fw_dir",
         "host", "lidar", "model", "namespace", "oak", "oak_mode", "remote_dir",
-        "repo", "transport", "udp_port", "user", "video_port",
+        "realsense", "repo", "transport", "udp_port", "user", "video_port",
     ].sort());
     const byTitle = Object.fromEntries(context.groups.map(group => [group.title, group.fields.map(field => field[0])]));
     assert.deepEqual([...byTitle["OAK-D camera"]], ["oak", "oak_mode"]);
+    assert.deepEqual([...byTitle["RealSense camera"]], ["realsense"]);
     assert.deepEqual([...byTitle["micro-ROS"]], ["transport", "udp_port", "domain_id"]);
     elements.s_udp_port = {value: "9999"};
     const profile = context.readProfile();

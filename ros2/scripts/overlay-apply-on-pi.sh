@@ -10,6 +10,7 @@ expected_compose="$9"
 mode="${10}"
 export ENABLE_OAK="${11}" OAK_CAMERA_MODE="${12}"
 export ENABLE_FOXGLOVE="${14}"
+export ENABLE_REALSENSE="${15}"
 compose=(docker compose --project-name astro --file "$remote_dir/docker-compose.yml")
 
 exec 9>"$HOME/.astro-deploy.lock"

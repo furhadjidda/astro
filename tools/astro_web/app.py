@@ -30,6 +30,7 @@ DEFAULTS = {
     "udp_port": 8888,
     "oak": False,
     "oak_mode": "rgb",
+    "realsense": False,
     "foxglove": False,
     "domain_id": 10,
     "video_port": 8080,
@@ -81,6 +82,8 @@ def validate_firmware_selection(settings: dict):
         raise HTTPException(400, "robot model must be burger or waffle")
     if not isinstance(settings["foxglove"], bool):
         raise HTTPException(400, "Foxglove setting must be true or false")
+    if not isinstance(settings["realsense"], bool):
+        raise HTTPException(400, "RealSense setting must be true or false")
     if not isinstance(settings["extra_make"], str):
         raise HTTPException(400, "extra make variables must be text")
     try:
@@ -89,7 +92,7 @@ def validate_firmware_selection(settings: dict):
         raise HTTPException(400, f"invalid extra make variables: {exc}") from exc
     for token in extra_make:
         key, separator, _ = token.partition("=")
-        if separator and key in ("ROBOT_MODEL", "FLASH_FIRMWARE", "ENABLE_FOXGLOVE"):
+        if separator and key in ("ROBOT_MODEL", "FLASH_FIRMWARE", "ENABLE_FOXGLOVE", "ENABLE_REALSENSE"):
             raise HTTPException(400, f"set {key} using the deployment profile instead")
 
 
@@ -365,6 +368,7 @@ COMMANDS = {  # action -> (cwd key, argv builder)
                 f"ROS_DOMAIN_ID={s['domain_id']}",
                 f"ENABLE_OAK={str(s['oak']).lower()}",
                 f"OAK_CAMERA_MODE={s['oak_mode']}",
+                f"ENABLE_REALSENSE={str(s['realsense']).lower()}",
                 f"ENABLE_FOXGLOVE={str(s['foxglove']).lower()}",
             ]
             + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
