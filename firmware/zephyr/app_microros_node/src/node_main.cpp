@@ -390,7 +390,7 @@ static int init_microros_node(void) {
                                         ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String),
                                         "astro/firmware_build_id"));
 #endif
-    /* Publishers — GNSS reliable for rqt compat; IMU best-effort to avoid backpressure */
+    /* IIM42652 uses best-effort QoS; the other publishers use the default QoS. */
 #if DT_NODE_HAS_STATUS(DT_ALIAS(gnss), okay)
     RCCHECK(rclc_publisher_init_default(&mtk3333_state.publisher, &node,
                                         ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, NavSatFix), "mtk3333_gnss_raw"));
@@ -410,8 +410,8 @@ static int init_microros_node(void) {
                                         ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, FluidPressure),
                                         "lps22hb_pressure_raw"));
 #if DT_NODE_HAS_STATUS(DT_NODELABEL(iim42652), okay)
-    RCCHECK(rclc_publisher_init_default(&iim42652_state.publisher, &node,
-                                        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, Imu), "iim42652_imu_raw"));
+    RCCHECK(rclc_publisher_init_best_effort(&iim42652_state.publisher, &node,
+                                            ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, Imu), "iim42652_imu_raw"));
 #endif
 
     /* Wire callback context */

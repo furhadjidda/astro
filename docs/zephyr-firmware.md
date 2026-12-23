@@ -12,6 +12,15 @@ Firmware for Zephyr RTOS-based boards (ESP32-S3, RAK Wireless, etc.) running mic
 | `app_sd_card_fs` | `firmware/zephyr/app_sd_card_fs/` | SD card filesystem for data logging |
 | `app_examples` | `firmware/zephyr/app_examples/` | Example and test applications |
 
+The micro-ROS node requests a 50 Hz publish rate for `iim42652_imu_raw` using
+best-effort QoS. Subscribers must accept best-effort delivery. Acceleration
+and angular velocity are in m/s² and rad/s in `iim42652_imu_frame`; mounting
+transforms belong in TF/URDF. The requested rate can be affected by other
+callbacks and storage I/O.
+
+The IIM42652 driver's existing full-scale `sensor_attr_set` inputs are in g
+for acceleration and degrees/s for gyro, rather than Zephyr's usual SI units.
+
 ## Supported Boards
 
 | Board | Target | Overlay | Config |
