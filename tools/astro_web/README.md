@@ -87,6 +87,26 @@ The bridge listens on the Pi's loopback interface; see the
 If `ENABLE_FOXGLOVE` is set in extra make variables, remove it and use the
 checkbox instead.
 
+To keep settings for multiple robots, enter a **Profile name** and choose
+**Save named profile**. The saved-profile list shows the name followed by the
+robot model and ROS namespace. Saving the same name, model, and namespace
+again asks before replacing that snapshot. Select a saved profile and choose
+**Load selected profile** to replace the current settings (including the active
+target used by other pages). Loading asks for confirmation because unsaved form
+changes will be lost. Named profiles are separate snapshots: ordinary saves and
+deployment actions update the active settings but do not update a snapshot.
+Named snapshots also include the Firmware tab values, including unsaved edits.
+If the Firmware tab has not been opened, the values come from the selected
+firmware path's `local.conf` (or its example). Loading a snapshot restores
+`local.conf` at that profile's firmware path, backing up an existing file to
+`local.conf.bak`. Older profiles without firmware values leave that file alone;
+save them again to include firmware values.
+
+Snapshots persist in the Git-ignored `profiles.json` beside `settings.json`;
+they are not synchronized between console installations. Wi-Fi credentials
+are stored there **unencrypted**, with file permissions restricted to the
+console user. Do not share or commit this file.
+
 To deploy with a RealSense D455 on either Burger or Waffle, select
 **Enable RealSense D455** under **RealSense camera**, then **Build & deploy**.
 It defaults off for new and existing profiles and passes `ENABLE_REALSENSE`

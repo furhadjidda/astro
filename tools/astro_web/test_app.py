@@ -22,6 +22,119 @@ class HardwareImageTest(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 404)
 
 
+class NamedProfilesTest(unittest.TestCase):
+    def test_profiles_round_trip_and_are_separate_from_active_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "settings.json"
+            profiles_file = Path(directory) / "profiles.json"
+            with patch.object(app, "CFG", config), patch.object(app, "PROFILES", profiles_file):
+                active = app.put_settings({"host": "active.local"})
+                burger = {**app.DEFAULTS, "model": "burger", "namespace": "robot_burger_2",
+                          "host": "burger.local", "realsense": True}
+                waffle = {**app.DEFAULTS, "namespace": "robot_waffle_3", "host": "waffle.local"}
+                first = app.save_profile({"name": " Lab ", "settings": burger})
+                second = app.save_profile({"name": "Lab", "settings": waffle})
+                self.assertEqual(app.get_settings(), active)
+                self.assertEqual([p["name"] for p in app.get_profiles()], ["Lab", "Lab"])
+                self.assertNotEqual(first["id"], second["id"])
+                self.assertEqual(app.put_settings(first["settings"]), burger)
+                self.assertEqual(app.put_settings(second["settings"]), waffle)
+                self.assertEqual(json.loads(profiles_file.read_text())[0]["settings"], burger)
+
+    def test_older_profile_gets_defaults_not_current_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "settings.json"
+            profiles_file = Path(directory) / "profiles.json"
+            config.write_text('{"realsense": true}')
+            profiles_file.write_text(json.dumps([
+                {"id": "1", "name": "old", "settings": {"model": "burger"}}
+            ]))
+            with patch.object(app, "CFG", config), patch.object(app, "PROFILES", profiles_file):
+                settings = app.get_profiles()[0]["settings"]
+                self.assertIs(app.put_settings(settings)["realsense"], False)
+
+    def test_duplicate_requires_explicit_overwrite_and_invalid_profiles_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(app, "PROFILES", Path(directory) / "profiles.json"):
+                settings = dict(app.DEFAULTS)
+                first = app.save_profile({"name": "robot", "settings": settings})
+                changed = {**settings, "host": "new.local"}
+                with self.assertRaises(HTTPException) as raised:
+                    app.save_profile({"name": "robot", "settings": changed})
+                self.assertEqual(raised.exception.status_code, 409)
+                self.assertEqual(app.get_profiles()[0]["settings"], settings)
+                updated = app.save_profile({"name": "robot", "settings": changed, "overwrite": True})
+                self.assertEqual(updated["id"], first["id"])
+                self.assertEqual(app.get_profiles()[0]["settings"], changed)
+                for body in (
+                    {"name": " ", "settings": settings},
+                    {"name": "robot", "settings": {"model": "burger"}},
+                    {"name": "robot", "settings": {**settings, "namespace": "invalid namespace"}},
+                    {"name": "robot", "settings": settings, "overwrite": "false"},
+                ):
+                    with self.subTest(body=body), self.assertRaises(HTTPException):
+                        app.save_profile(body)
+                self.assertEqual(app.get_profiles(), [updated])
+
+
+class FirmwareProfileTest(unittest.IsolatedAsyncioTestCase):
+    async def test_saved_firmware_restores_for_each_profile_and_restricts_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profiles_file, config = root / "profiles.json", root / "settings.json"
+            firmware_dir = root / "firmware"
+            firmware_dir.mkdir()
+            (firmware_dir / "local.conf.example").write_text('CONFIG_MICROROS_WIFI_PASSWORD="default"\n')
+            settings = {**app.DEFAULTS, "fw_dir": str(firmware_dir)}
+            first_items = [{"key": "CONFIG_MICROROS_WIFI_PASSWORD", "value": "first",
+                            "quoted": True, "comment": "Wi-Fi"}]
+            second_items = [{"key": "CONFIG_MICROROS_WIFI_PASSWORD", "value": "second",
+                             "quoted": True, "comment": "Wi-Fi"}]
+            with patch.object(app, "CFG", config), patch.object(app, "PROFILES", profiles_file):
+                first = app.save_profile({"name": "first", "settings": settings, "firmware": first_items})
+                second = app.save_profile({"name": "second", "settings": settings, "firmware": second_items})
+                self.assertEqual(profiles_file.stat().st_mode & 0o777, 0o600)
+                self.assertFalse((firmware_dir / "local.conf").exists())
+                await app.load_profile(first["id"])
+                self.assertEqual(app.get_conf()["items"][0]["value"], "first")
+                await app.load_profile(second["id"])
+                self.assertEqual(app.get_conf()["items"][0]["value"], "second")
+                self.assertEqual(app.parse_conf(firmware_dir / "local.conf.bak")[0]["value"], "first")
+                self.assertEqual(app.get_settings()["fw_dir"], str(firmware_dir))
+
+    async def test_old_profile_does_not_replace_firmware_and_invalid_snapshot_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            firmware_dir = root / "firmware"
+            firmware_dir.mkdir()
+            local = firmware_dir / "local.conf"
+            local.write_text('CONFIG_EXAMPLE="original"\n')
+            settings = {**app.DEFAULTS, "fw_dir": str(firmware_dir)}
+            with patch.object(app, "CFG", root / "settings.json"), patch.object(app, "PROFILES", root / "profiles.json"):
+                old = app.save_profile({"name": "old", "settings": settings})
+                result = await app.load_profile(old["id"])
+                self.assertIsNone(result["firmware"])
+                self.assertEqual(local.read_text(), 'CONFIG_EXAMPLE="original"\n')
+                with self.assertRaises(HTTPException):
+                    app.save_profile({"name": "bad", "settings": settings, "firmware": [
+                        {"key": "CONFIG_EXAMPLE", "value": "bad\nCONFIG_OTHER=y"}
+                    ]})
+                self.assertEqual(len(app.get_profiles()), 1)
+
+    async def test_profile_reads_the_selected_firmware_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("active", "selected"):
+                target = root / name
+                target.mkdir()
+                (target / "local.conf.example").write_text(f'CONFIG_EXAMPLE="{name}"\n')
+            settings = {**app.DEFAULTS, "fw_dir": str(root / "selected")}
+            with patch.object(app, "CFG", root / "settings.json"):
+                app.put_settings({"fw_dir": str(root / "active")})
+                self.assertEqual(app.read_conf_for_profile({"settings": settings})["items"][0]["value"], "selected")
+                self.assertEqual(app.get_settings()["fw_dir"], str(root / "active"))
+
+
 class FoxgloveDeploymentTest(unittest.TestCase):
     def test_existing_profile_defaults_off_and_saves_changes(self):
         with tempfile.TemporaryDirectory() as directory:

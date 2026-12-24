@@ -32,7 +32,8 @@ for acceleration and degrees/s for gyro, rather than Zephyr's usual SI units.
 
 For the RAK `app_microros_node`, the overlay and config instead use the
 `rak_wireless_rak3312_<model>` basename, with `<model>` set to `waffle`
-or `burger`.
+(the default) or `burger`. Other RAK apps continue using the generic files in
+the table.
 
 ## Prerequisites
 

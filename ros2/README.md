@@ -605,6 +605,12 @@ the Pi itself. `start ros` runs the container's existing entrypoint/bringup.
 `restart ros` stops and starts the same container, which restarts the complete
 ROS bringup graph.
 
+Compose sends SIGINT to the noninteractive ROS launch process and allows up to
+30 seconds for shutdown before Docker forces the container to stop. ROS launch
+also has its own escalation timeouts for individual processes. This gives nodes
+an opportunity to release devices but does not power-cycle USB hardware or
+guarantee recovery from a stuck camera.
+
 ## Kill or restart an individual ROS 2 node
 
 Use the container shell to inspect processes:
