@@ -83,8 +83,8 @@ jobs:
             -DDTC_OVERLAY_FILE="$OVERLAY" -DEXTRA_CONF_FILE="$CONF"
 
           if [ "$BUILD_MICRO_ROS" = "true" ]; then
-            west build -p always -b "$BOARD" -d build/app_microros_node \
-              --sysbuild app_microros_node -- \
+            west build -p always -b "$BOARD" -d build/astro_mcu_software \
+              --sysbuild astro_mcu_software -- \
               -DDTC_OVERLAY_FILE="$MICRO_ROS_OVERLAY" -DEXTRA_CONF_FILE="$MICRO_ROS_CONF"
           fi
 

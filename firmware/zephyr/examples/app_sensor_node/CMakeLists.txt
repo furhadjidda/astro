@@ -2,8 +2,7 @@
 
 cmake_minimum_required(VERSION 3.13.1)
 
-get_filename_component(PARENT_DIR "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)
-include("${PARENT_DIR}/astro_custom_modules/modules.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../astro_custom_modules/modules.cmake")
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(sensor_node_app)
