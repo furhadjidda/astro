@@ -19,6 +19,8 @@ default run command because it does not provide user authentication.
   directory, and additional make variables.
 - **Robot health and power**: read CPU load, disk usage, memory, temperature,
   and uptime; request a reboot or shutdown.
+- **Diagnostics dashboard**: view ROS diagnostic components grouped by robot
+  namespace, with health levels, resource usage bars, and IMU history.
 - **Software versions**: query the running Pi container and RAK firmware and
   show their independent versions in the header.
 - **Camera streaming**: start the ROS `web_video_server` MJPEG bridge and view
@@ -39,6 +41,10 @@ python3 -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
 Open <http://127.0.0.1:8000>.
+
+**Exit** stops the local console server after confirmation and disconnects all
+console users; it does not stop the robot. Wait for or cancel a running job
+first. Start the console again with the command above.
 
 The host needs:
 
@@ -133,6 +139,17 @@ the current phase is active. **Cancel job** terminates the local command.
 Open **Robot** and select **Refresh telemetry**. Confirm CPU, memory, disk,
 temperature, and uptime. Use **ROS 2** to refresh the graph and select a topic
 for info, rate, or a one-message echo.
+
+Open **Diagnostics** to see every component received on `/diagnostics`, grouped
+by namespace. The configured robot's ROS container must be running and able to
+discover the other robots in the same ROS domain; the dashboard does not connect
+to saved profiles individually. Unrecognized or unnamespaced statuses appear
+under **Unassigned**. CPU, memory, and disk percentages are shown as bars;
+other diagnostic values are listed with each component. IMU charts show
+acceleration magnitude and angular speed from diagnostic messages, not raw IMU
+samples. Their history starts when the tab opens and clears when it is reopened.
+Each refresh collects messages for five seconds over SSH; components not seen
+for 15 seconds are marked stale. Connection errors are shown on the page.
 
 The header displays the model configured in the running robot container and
 the running Pi and RAK versions. The model is not inferred from the deployment

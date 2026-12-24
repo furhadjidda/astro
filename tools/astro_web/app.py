@@ -5,12 +5,13 @@ import json
 import os
 import re
 import shlex
+import signal
 import time
 import uuid
 from asyncio.subprocess import PIPE, STDOUT
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 
 ROOT = Path(__file__).resolve().parent
@@ -186,8 +187,9 @@ async def ssh(cmd, timeout=20, ok_codes=(0,)):
     )
     try:
         o, e = await asyncio.wait_for(p.communicate(), timeout)
-    except TimeoutError:
+    except asyncio.TimeoutError:
         p.kill()
+        await p.wait()
         raise HTTPException(504, "ssh timeout")
     if p.returncode not in ok_codes:
         raise HTTPException(
@@ -318,6 +320,61 @@ async def power(action: str):
 
 
 # ---------------------------------------------------------------- ROS 2
+@app.get("/api/ros/diagnostics")
+async def diagnostics():
+    reader = (ROOT / "ros_diagnostics_snapshot.py").read_text()
+    command = (
+        "source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && "
+        f"python3 -c {shlex.quote(reader)}"
+    )
+    output = await ssh(in_running_ros(command), 20)
+    try:
+        result = json.loads(output)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(502, "Invalid diagnostics response from robot") from exc
+    if not isinstance(result, list):
+        raise HTTPException(502, "Invalid diagnostics response from robot")
+    return result
+
+
+@app.get("/api/ros/diagnostics/stream")
+async def diagnostics_stream():
+    reader = (ROOT / "ros_diagnostics_snapshot.py").read_text()
+    command = (
+        "source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && "
+        f"python3 -c {shlex.quote(reader)} --stream"
+    )
+    settings = load()
+
+    async def events():
+        process = await asyncio.create_subprocess_exec(
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            f"{settings['user']}@{settings['host']}",
+            in_running_ros(command),
+            stdout=PIPE,
+            stderr=PIPE,
+        )
+        try:
+            while line := await process.stdout.readline():
+                payload = line.decode().strip()
+                if payload:
+                    yield f"data: {payload}\n\n"
+        finally:
+            if process.returncode is None:
+                process.kill()
+            await process.wait()
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.get("/api/ros/nodes")
 async def nodes():
     return (await ssh(in_ros("ros2 node list"), 25)).split()
@@ -678,6 +735,19 @@ async def load_profile(profile_id: str):
 @app.get("/")
 def index():
     return FileResponse(ROOT / "static/index.html")
+
+
+@app.get("/dashboard.js")
+def dashboard_script():
+    return FileResponse(ROOT / "static/dashboard.js", media_type="text/javascript")
+
+
+@app.post("/api/exit")
+async def exit_console(background_tasks: BackgroundTasks):
+    if any(not job["done"] for job in jobs.values()):
+        raise HTTPException(409, "Wait for or cancel the running job before exiting")
+    background_tasks.add_task(os.kill, os.getpid(), signal.SIGINT)
+    return {"ok": True}
 
 
 @app.get("/images/{name}")

@@ -1,12 +1,86 @@
+import contextlib
+import io
 import json
+import runpy
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 
 import app
+
+
+class DiagnosticsDashboardTest(unittest.IsolatedAsyncioTestCase):
+    async def test_snapshot_serializes_ros_byte_severity(self):
+        class FakeNode:
+            def __init__(self, _name):
+                self.callback = None
+
+            def create_subscription(self, _type, _topic, callback, _qos):
+                self.callback = callback
+
+            def destroy_node(self):
+                pass
+
+        statuses = [
+            types.SimpleNamespace(name="robot1/cpu", hardware_id="pi", level=b"\x02",
+                                  message="Error", values=[]),
+            types.SimpleNamespace(name="robot2/cpu", hardware_id="pi", level=1,
+                                  message="Warning", values=[]),
+        ]
+        rclpy = types.ModuleType("rclpy")
+        rclpy.init = lambda: None
+        rclpy.ok = lambda: True
+        rclpy.shutdown = lambda: None
+        rclpy.spin_once = lambda node, timeout_sec: node.callback(types.SimpleNamespace(status=statuses))
+        node_module = types.ModuleType("rclpy.node")
+        node_module.Node = FakeNode
+        qos_module = types.ModuleType("rclpy.qos")
+        qos_module.qos_profile_sensor_data = object()
+        messages = types.ModuleType("diagnostic_msgs.msg")
+        messages.DiagnosticArray = object
+        modules = {"rclpy": rclpy, "rclpy.node": node_module, "rclpy.qos": qos_module,
+                   "diagnostic_msgs": types.ModuleType("diagnostic_msgs"),
+                   "diagnostic_msgs.msg": messages}
+        output = io.StringIO()
+        with patch.dict(sys.modules, modules), patch("time.monotonic", side_effect=[0, 0, 6]), contextlib.redirect_stdout(output):
+            runpy.run_path(str(app.ROOT / "ros_diagnostics_snapshot.py"), run_name="__main__")
+        self.assertEqual([status["level"] for status in json.loads(output.getvalue())], [2, 1])
+
+    async def test_diagnostics_queries_the_running_jazzy_container(self):
+        response = [{"name": "robot1/motors/left", "values": []}]
+        with patch.object(app, "ssh", new=AsyncMock(return_value=json.dumps(response))) as ssh:
+            result = await app.diagnostics()
+        self.assertEqual(result, response)
+        command = ssh.await_args.args[0]
+        self.assertIn("/opt/ros/jazzy/setup.bash", command)
+        self.assertIn("astro_web_diagnostics_reader", command)
+        self.assertIn("/diagnostics", command)
+
+    async def test_invalid_diagnostics_response_is_reported(self):
+        for response in ("not json", "{}"):
+            with self.subTest(response=response), patch.object(app, "ssh", new=AsyncMock(return_value=response)):
+                with self.assertRaises(HTTPException) as raised:
+                    await app.diagnostics()
+                self.assertEqual(raised.exception.status_code, 502)
+
+    async def test_exit_refuses_running_jobs_and_signals_after_response(self):
+        tasks = BackgroundTasks()
+        with patch.dict(app.jobs, {"test": {"done": False}}, clear=True):
+            with self.assertRaises(HTTPException) as raised:
+                await app.exit_console(tasks)
+            self.assertEqual(raised.exception.status_code, 409)
+            self.assertEqual(len(tasks.tasks), 0)
+        with patch.dict(app.jobs, {}, clear=True), patch.object(app.os, "kill") as kill:
+            result = await app.exit_console(tasks)
+            self.assertEqual(result, {"ok": True})
+            kill.assert_not_called()
+            await tasks()
+            kill.assert_called_once_with(app.os.getpid(), app.signal.SIGINT)
 
 
 class HardwareImageTest(unittest.TestCase):
@@ -261,6 +335,26 @@ class FirmwareActionTest(unittest.IsolatedAsyncioTestCase):
 
 
 class VersionQueryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_ssh_timeout_is_reported_as_http_error(self):
+        process = types.SimpleNamespace(
+            returncode=None,
+            kill=lambda: None,
+            wait=AsyncMock(),
+            communicate=lambda: None,
+        )
+        with patch.object(
+            app.asyncio,
+            "create_subprocess_exec",
+            new=AsyncMock(return_value=process),
+        ), patch.object(
+            app.asyncio,
+            "wait_for",
+            new=AsyncMock(side_effect=app.asyncio.TimeoutError),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                await app.ssh("docker compose ps")
+        self.assertEqual(raised.exception.status_code, 504)
+
     async def test_reports_running_versions_independently(self):
         async def fake_ssh(command, timeout):
             if "read_firmware_version.py" in command:
