@@ -182,7 +182,7 @@ If a desktop agent receives firmware messages but the Pi agent does not, the
 firmware may still be configured to contact the desktop. On the Pi, use
 `ip -4 -br addr` to find its IPv4 address reachable from the board's Wi-Fi
 network. On the desktop, check `CONFIG_MICROROS_AGENT_IP` in
-`firmware/zephyr/app_microros_node/local.conf`: it must be that Pi address,
+`firmware/zephyr/astro_mcu_software/local.conf`: it must be that Pi address,
 not the desktop or a Docker bridge address. Check that
 `CONFIG_MICROROS_AGENT_PORT` matches the Pi agent's `MICROROS_UDP_PORT`
 (default `8888`). Follow the [firmware configuration instructions](../README.md#configure-the-firmwares-agent-address),

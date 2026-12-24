@@ -37,15 +37,15 @@ class FirmwareBundleTests(unittest.TestCase):
             "cmake": {"board": {"name": "rak3112", "qualifiers": "esp32s3/procpu"}}
         }))
         (self.build / "domains.yaml").write_text(yaml.safe_dump({
-            "default": "app_microros_node",
+            "default": "astro_mcu_software",
             "build_dir": str(self.build),
             "domains": [
                 {"name": name, "build_dir": str(self.build / name)}
-                for name in ("app_microros_node", "mcuboot")
+                for name in ("astro_mcu_software", "mcuboot")
             ],
-            "flash_order": ["mcuboot", "app_microros_node"],
+            "flash_order": ["mcuboot", "astro_mcu_software"],
         }))
-        for domain, address in [("mcuboot", "0x0"), ("app_microros_node", "0x20000")]:
+        for domain, address in [("mcuboot", "0x0"), ("astro_mcu_software", "0x20000")]:
             directory = self.build / domain / "zephyr"
             directory.mkdir(parents=True)
             (directory.parent / "CMakeCache.txt").write_text(
@@ -62,7 +62,7 @@ class FirmwareBundleTests(unittest.TestCase):
                     "--esp-flash-freq=80m", "--esp-flash-size=16MB",
                 ]},
             }))
-        with (self.build / "app_microros_node" / "zephyr" / ".config").open("a") as config:
+        with (self.build / "astro_mcu_software" / "zephyr" / ".config").open("a") as config:
             config.write(
                 'CONFIG_MICROROS_TRANSPORT_UDP=y\nCONFIG_MICROROS_AGENT_PORT="8888"\n'
             )
@@ -87,7 +87,7 @@ class FirmwareBundleTests(unittest.TestCase):
             self.assertEqual(flash.main(), 0)
         run.assert_called_once_with(
             ["west", "flash", "--no-rebuild", "--esp-device", "/dev/ttyACM0",
-             "--build-dir", str(destination / "build" / "app_microros_node")],
+             "--build-dir", str(destination / "build" / "astro_mcu_software")],
             cwd=destination, check=True,
         )
 
@@ -103,7 +103,7 @@ class FirmwareBundleTests(unittest.TestCase):
 
     def test_corruption_stops_before_flashing(self):
         destination, _ = self.bundle()
-        (destination / "build/app_microros_node/app_microros_node/zephyr/firmware.bin").write_bytes(b"corrupt")
+        (destination / "build/astro_mcu_software/astro_mcu_software/zephyr/firmware.bin").write_bytes(b"corrupt")
         with patch.object(flash, "__file__", str(destination / "flash.py")), \
              patch.object(sys, "argv", ["flash.py", "--flash"]), \
              patch.object(flash.subprocess, "run") as run:
@@ -122,13 +122,13 @@ class FirmwareBundleTests(unittest.TestCase):
         runtime = Path("/firmware")
         with patch.object(build, "ZEPHYR", self.root / "source"):
             build.prepare_flash_workspace(self.build, destination, runtime)
-        relocated = runtime / "build/app_microros_node"
-        domains = yaml.safe_load((destination / "build/app_microros_node/domains.yaml").read_text())
-        self.assertEqual(domains["flash_order"], ["mcuboot", "app_microros_node"])
+        relocated = runtime / "build/astro_mcu_software"
+        domains = yaml.safe_load((destination / "build/astro_mcu_software/domains.yaml").read_text())
+        self.assertEqual(domains["flash_order"], ["mcuboot", "astro_mcu_software"])
         self.assertEqual(domains["build_dir"], str(relocated))
         for domain in domains["domains"]:
             self.assertEqual(domain["build_dir"], str(relocated / domain["name"]))
-            cache = destination / "build/app_microros_node" / domain["name"] / "CMakeCache.txt"
+            cache = destination / "build/astro_mcu_software" / domain["name"] / "CMakeCache.txt"
             self.assertIn(str(relocated / domain["name"]), cache.read_text())
         for image in manifest["images"]:
             self.assertTrue((destination / image["file"]).is_file())
@@ -136,7 +136,7 @@ class FirmwareBundleTests(unittest.TestCase):
     def test_rejects_wrong_port_and_missing_identity(self):
         with self.assertRaisesRegex(ValueError, "UDP"):
             build.make_manifest(self.build, self.root / "wrong-port", BUILD_ID, "8889")
-        (self.build / "app_microros_node" / "zephyr" / "firmware.bin").write_bytes(b"old")
+        (self.build / "astro_mcu_software" / "zephyr" / "firmware.bin").write_bytes(b"old")
         destination = self.root / "missing-id"
         destination.mkdir()
         with self.assertRaisesRegex(ValueError, "build ID"):
@@ -144,7 +144,7 @@ class FirmwareBundleTests(unittest.TestCase):
 
     def test_rejects_unexpected_order(self):
         (self.build / "domains.yaml").write_text(yaml.safe_dump({
-            "flash_order": ["app_microros_node", "mcuboot"]
+            "flash_order": ["astro_mcu_software", "mcuboot"]
         }))
         with self.assertRaisesRegex(ValueError, "flash order"):
             build.make_manifest(self.build, self.root, BUILD_ID, "8888")

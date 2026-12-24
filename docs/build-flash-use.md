@@ -39,13 +39,13 @@ Before the first firmware build, create the ignored local Zephyr
 configuration:
 
 ```bash
-test -e firmware/zephyr/app_microros_node/local.conf || \
-  cp firmware/zephyr/app_microros_node/local.conf.example \
-     firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/astro_mcu_software/local.conf || \
+  cp firmware/zephyr/astro_mcu_software/local.conf.example \
+     firmware/zephyr/astro_mcu_software/local.conf
 ```
 
 Set the Pi IPv4 address reachable by the board, UDP port `8888`, Wi-Fi SSID,
-and Wi-Fi password in `firmware/zephyr/app_microros_node/local.conf`:
+and Wi-Fi password in `firmware/zephyr/astro_mcu_software/local.conf`:
 
 ```ini
 CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
@@ -57,7 +57,7 @@ CONFIG_MICROROS_WIFI_PASSWORD="<WIFI_PASSWORD>"
 Verify the file is git-ignored:
 
 ```bash
-git check-ignore -v firmware/zephyr/app_microros_node/local.conf
+git check-ignore -v firmware/zephyr/astro_mcu_software/local.conf
 ```
 
 Run repository commands from the repository root unless stated otherwise.
@@ -76,7 +76,7 @@ export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
 export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
 just zephyr-init
 python -m pip install "setuptools<80"
-just zephyr app_microros_node rak
+just zephyr astro_mcu_software rak
 just zephyr app_sensor_node feather
 just zephyr-examples rak
 ```
@@ -89,7 +89,7 @@ just zephyr-examples rak
 Configure the Pi's reachable IP before building UDP firmware:
 
 ```ini
-# firmware/zephyr/app_microros_node/local.conf
+# firmware/zephyr/astro_mcu_software/local.conf
 CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
 CONFIG_MICROROS_AGENT_PORT="8888"
 ```

@@ -16,7 +16,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 ZEPHYR = ROOT / "firmware" / "zephyr"
-BUILD = ZEPHYR / "build" / "app_microros_node"
+BUILD = ZEPHYR / "build" / "astro_mcu_software"
 BOARD = "rak3112/esp32s3/procpu"
 
 
@@ -28,9 +28,9 @@ def make_manifest(build: Path, destination: Path, build_id: str, udp_port: str) 
     if f"{board['name']}/{board['qualifiers']}" != BOARD:
         raise ValueError("Build is not for the RAK3112 ESP32-S3")
     domains = yaml.safe_load((build / "domains.yaml").read_text())
-    if domains["flash_order"] != ["mcuboot", "app_microros_node"]:
+    if domains["flash_order"] != ["mcuboot", "astro_mcu_software"]:
         raise ValueError("Unexpected sysbuild flash order")
-    config = (build / "app_microros_node" / "zephyr" / ".config").read_text().splitlines()
+    config = (build / "astro_mcu_software" / "zephyr" / ".config").read_text().splitlines()
     if "CONFIG_MICROROS_TRANSPORT_UDP=y" not in config or f'CONFIG_MICROROS_AGENT_PORT="{udp_port}"' not in config:
         raise ValueError("Firmware must use UDP and the requested micro-ROS agent port")
 
@@ -51,9 +51,9 @@ def make_manifest(build: Path, destination: Path, build_id: str, udp_port: str) 
         data = (zephyr_dir / filename).read_bytes()
         if not data:
             raise ValueError(f"Empty binary for {domain}")
-        if domain == "app_microros_node" and build_id.encode() not in data:
+        if domain == "astro_mcu_software" and build_id.encode() not in data:
             raise ValueError("Application binary does not contain the requested build ID")
-        image_name = f"build/app_microros_node/{domain}/zephyr/{filename}"
+        image_name = f"build/astro_mcu_software/{domain}/zephyr/{filename}"
         image_path = destination / image_name
         image_path.parent.mkdir(parents=True)
         image_path.write_bytes(data)
@@ -105,12 +105,12 @@ def prepare_flash_workspace(build: Path, destination: Path, runtime_root: Path =
             "west-commands": "scripts/west-commands.yml",
         }]}
     }))
-    relocated_build = runtime_root / "build" / "app_microros_node"
+    relocated_build = runtime_root / "build" / "astro_mcu_software"
     domains = yaml.safe_load((build / "domains.yaml").read_text())
     domains["build_dir"] = str(relocated_build)
     for domain in domains["domains"]:
         domain["build_dir"] = str(relocated_build / domain["name"])
-    build_target = destination / "build" / "app_microros_node"
+    build_target = destination / "build" / "astro_mcu_software"
     (build_target / "domains.yaml").write_text(yaml.safe_dump(domains))
     for domain in domains["flash_order"]:
         target = build_target / domain
@@ -135,7 +135,7 @@ def main() -> None:
     env = os.environ.copy()
     env["ASTRO_FIRMWARE_BUILD_ID"] = args.build_id
     env["ASTRO_ROBOT_NAMESPACE"] = args.namespace
-    subprocess.run(["just", "zephyr", "app_microros_node", "rak"], cwd=ROOT, env=env, check=True)
+    subprocess.run(["just", "zephyr", "astro_mcu_software", "rak"], cwd=ROOT, env=env, check=True)
     with tempfile.TemporaryDirectory(prefix="astro-flasher-") as temp:
         context = Path(temp)
         manifest = make_manifest(BUILD, context, args.build_id, args.udp_port)

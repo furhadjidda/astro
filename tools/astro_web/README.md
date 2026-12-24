@@ -24,7 +24,7 @@ default run command because it does not provide user authentication.
 - **Camera streaming**: start the ROS `web_video_server` MJPEG bridge and view
   an image topic in the browser.
 - **Firmware configuration**: edit values from
-  `firmware/zephyr/app_microros_node/local.conf.example` and write the ignored
+  `firmware/zephyr/astro_mcu_software/local.conf.example` and write the ignored
   `local.conf` in the configured repository's firmware application directory.
   Existing files are backed up to `local.conf.bak`.
 
@@ -158,7 +158,7 @@ namespace in the deployment profile.
 ### Assign release versions
 
 Edit [`../../ros2/VERSION`](../../ros2/VERSION) for the Pi image and
-[`../../firmware/zephyr/app_microros_node/FIRMWARE_VERSION`](../../firmware/zephyr/app_microros_node/FIRMWARE_VERSION)
+[`../../firmware/zephyr/astro_mcu_software/FIRMWARE_VERSION`](../../firmware/zephyr/astro_mcu_software/FIRMWARE_VERSION)
 for the RAK firmware. Each file must contain one `MAJOR.MINOR.PATCH` version.
 The initial values are `0.1.0`; change them when preparing a release. Versions
 are not incremented automatically. Build and deploy the Pi image or rebuild and

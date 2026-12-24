@@ -199,12 +199,12 @@ Before building the primary Zephyr firmware, create the ignored local network
 configuration:
 
 ```bash
-test -e ../firmware/zephyr/app_microros_node/local.conf || \
-  cp ../firmware/zephyr/app_microros_node/local.conf.example \
-     ../firmware/zephyr/app_microros_node/local.conf
+test -e ../firmware/zephyr/astro_mcu_software/local.conf || \
+  cp ../firmware/zephyr/astro_mcu_software/local.conf.example \
+     ../firmware/zephyr/astro_mcu_software/local.conf
 ```
 
-Edit `firmware/zephyr/app_microros_node/local.conf` with the Pi IPv4 address
+Edit `firmware/zephyr/astro_mcu_software/local.conf` with the Pi IPv4 address
 reachable from the board, UDP port `8888`, Wi-Fi SSID, and Wi-Fi password.
 The file is git-ignored; never commit it or include it in a shared log.
 
@@ -425,7 +425,7 @@ port.
 ## Software versions
 
 Assign the Pi release version in [`VERSION`](VERSION) and the RAK release
-version in [`../firmware/zephyr/app_microros_node/FIRMWARE_VERSION`](../firmware/zephyr/app_microros_node/FIRMWARE_VERSION).
+version in [`../firmware/zephyr/astro_mcu_software/FIRMWARE_VERSION`](../firmware/zephyr/astro_mcu_software/FIRMWARE_VERSION).
 Use `MAJOR.MINOR.PATCH`; the values are embedded when each artifact is built,
 not changed automatically. Deploy the image and flash the firmware separately
 or together as needed. The firmware publishes its running version on
@@ -439,7 +439,7 @@ for querying both versions and the one-board-per-namespace limitation.
 On the development host, configure the Pi's reachable IP:
 
 ```ini
-# firmware/zephyr/app_microros_node/local.conf
+# firmware/zephyr/astro_mcu_software/local.conf
 CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
 CONFIG_MICROROS_AGENT_PORT="8888"
 ```

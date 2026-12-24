@@ -1,4 +1,4 @@
-# micro-ROS Node Deep Dive (Zephyr app_microros_node)
+# micro-ROS Node Deep Dive (Zephyr astro_mcu_software)
 
 This document gives a complete implementation-level view of the Zephyr micro-ROS node, including architecture, runtime behavior, Wi-Fi bug history, and synchronization design.
 
@@ -50,12 +50,12 @@ Implementation source diagrams are also retained:
 
 ## Architecture Summary
 
-The app in [firmware/zephyr/app_microros_node/src/node_main.cpp](../firmware/zephyr/app_microros_node/src/node_main.cpp) wires together:
+The app in [firmware/zephyr/astro_mcu_software/src/node_main.cpp](../firmware/zephyr/astro_mcu_software/src/node_main.cpp) wires together:
 - Wi-Fi bootstrap and UDP transport setup.
 - micro-ROS node/publishers/timers/executor lifecycle.
-- Sensor acquisition and publish callbacks in [firmware/zephyr/app_microros_node/src/node_callbacks.cpp](../firmware/zephyr/app_microros_node/src/node_callbacks.cpp).
-- OLED rendering through [firmware/zephyr/app_microros_node/src/oled_layout.cpp](../firmware/zephyr/app_microros_node/src/oled_layout.cpp) and [firmware/zephyr/app_microros_node/src/oled_wrapper.cpp](../firmware/zephyr/app_microros_node/src/oled_wrapper.cpp).
-- SD logging in [firmware/zephyr/app_microros_node/src/storage.cpp](../firmware/zephyr/app_microros_node/src/storage.cpp).
+- Sensor acquisition and publish callbacks in [firmware/zephyr/astro_mcu_software/src/node_callbacks.cpp](../firmware/zephyr/astro_mcu_software/src/node_callbacks.cpp).
+- OLED rendering through [firmware/zephyr/astro_mcu_software/src/oled_layout.cpp](../firmware/zephyr/astro_mcu_software/src/oled_layout.cpp) and [firmware/zephyr/astro_mcu_software/src/oled_wrapper.cpp](../firmware/zephyr/astro_mcu_software/src/oled_wrapper.cpp).
+- SD logging in [firmware/zephyr/astro_mcu_software/src/storage.cpp](../firmware/zephyr/astro_mcu_software/src/storage.cpp).
 
 Runtime split:
 - Main thread: one-time initialization and executor thread spawn.
@@ -69,49 +69,49 @@ The following bugs are tracked as fixed or mitigated in this repository code and
 1. Wi-Fi connect reported before IP was actually usable
 - Symptom: transport initialization raced DHCP completion.
 - Fix: wait on IPv4 acquisition event (`NET_EVENT_IPV4_ADDR_ADD`) using a semaphore before declaring success.
-- Implementation: [firmware/zephyr/app_microros_node/src/wifi_handler.cpp](../firmware/zephyr/app_microros_node/src/wifi_handler.cpp)
+- Implementation: [firmware/zephyr/astro_mcu_software/src/wifi_handler.cpp](../firmware/zephyr/astro_mcu_software/src/wifi_handler.cpp)
 
 2. Connect attempts could inherit stale readiness state
 - Symptom: retries could reuse previous semaphore state and return false success/failure.
 - Fix: explicit `k_sem_reset(&ipv4_ready_sem)` at start of each connect attempt.
-- Implementation: [firmware/zephyr/app_microros_node/src/wifi_handler.cpp](../firmware/zephyr/app_microros_node/src/wifi_handler.cpp)
+- Implementation: [firmware/zephyr/astro_mcu_software/src/wifi_handler.cpp](../firmware/zephyr/astro_mcu_software/src/wifi_handler.cpp)
 
 3. Transient Wi-Fi attach failures caused hard startup failure
 - Symptom: single connect attempt was too brittle for embedded startup timing.
 - Fix: bounded retry loop with backoff (`WIFI_MAX_RETRIES`, `WIFI_RETRY_DELAY_S`) and disconnect on timeout.
-- Implementation: [firmware/zephyr/app_microros_node/src/wifi_handler.cpp](../firmware/zephyr/app_microros_node/src/wifi_handler.cpp)
+- Implementation: [firmware/zephyr/astro_mcu_software/src/wifi_handler.cpp](../firmware/zephyr/astro_mcu_software/src/wifi_handler.cpp)
 
 4. Agent ping loop could starve networking time on constrained targets
 - Symptom: long ping bursts delayed network thread progress.
 - Fix: keep ping calls short and add sleeps between attempts.
-- Implementation: [firmware/zephyr/app_microros_node/src/node_main.cpp](../firmware/zephyr/app_microros_node/src/node_main.cpp)
+- Implementation: [firmware/zephyr/astro_mcu_software/src/node_main.cpp](../firmware/zephyr/astro_mcu_software/src/node_main.cpp)
 
 5. ESP32 Wi-Fi + picolibc duplicate `random()` symbol conflict
 - Symptom: link-time symbol collision between ESP32 Wi-Fi adapter and libc.
 - Current app mitigation: allow multiple definitions in CMake.
-- Implementation: [firmware/zephyr/app_microros_node/CMakeLists.txt](../firmware/zephyr/app_microros_node/CMakeLists.txt)
+- Implementation: [firmware/zephyr/astro_mcu_software/CMakeLists.txt](../firmware/zephyr/astro_mcu_software/CMakeLists.txt)
 - Repository fix note: weak-symbol approach recorded in repository memory note (`esp32_wifi_picolibc_random_conflict_note.md`) for long-term cleanup.
 
 ## Why Mutex, Semaphores, Spinlocks, and Atomics Are Used
 
 ### 1) Mutex (`k_mutex`) in OLEDLayout
-- Where: [firmware/zephyr/app_microros_node/src/oled_layout.cpp](../firmware/zephyr/app_microros_node/src/oled_layout.cpp)
+- Where: [firmware/zephyr/astro_mcu_software/src/oled_layout.cpp](../firmware/zephyr/astro_mcu_software/src/oled_layout.cpp)
 - Protects: shared display state (active view, caches, draw/finalize sequencing).
 - Why: multiple call paths can update display state (timer callbacks, startup flow, button handling). Mutex keeps frame composition coherent and prevents interleaved draw operations.
 
 ### 2) Semaphore (`k_sem`) in WifiHandler
-- Where: [firmware/zephyr/app_microros_node/src/wifi_handler.cpp](../firmware/zephyr/app_microros_node/src/wifi_handler.cpp)
+- Where: [firmware/zephyr/astro_mcu_software/src/wifi_handler.cpp](../firmware/zephyr/astro_mcu_software/src/wifi_handler.cpp)
 - Protects/synchronizes: event-to-thread handoff from async net callback to sync connect logic.
 - Why: network events are asynchronous; the app needs a deterministic blocking wait until IPv4 is ready.
 
 ### 3) Spinlocks (`k_spinlock`) for GNSS message handoff
-- Where producer lock/unlock in [firmware/zephyr/app_microros_node/src/node_main.cpp](../firmware/zephyr/app_microros_node/src/node_main.cpp)
-- Where consumer lock/unlock in [firmware/zephyr/app_microros_node/src/node_callbacks.cpp](../firmware/zephyr/app_microros_node/src/node_callbacks.cpp)
+- Where producer lock/unlock in [firmware/zephyr/astro_mcu_software/src/node_main.cpp](../firmware/zephyr/astro_mcu_software/src/node_main.cpp)
+- Where consumer lock/unlock in [firmware/zephyr/astro_mcu_software/src/node_callbacks.cpp](../firmware/zephyr/astro_mcu_software/src/node_callbacks.cpp)
 - Protects: shared NavSatFix message structs copied between callback context and executor thread.
 - Why: callback and executor can run concurrently; spinlock gives very short critical sections suitable for low-latency data snapshot transfer.
 
 ### 4) Atomics (`atomic_t` and atomic bit flags)
-- Where: [firmware/zephyr/app_microros_node/src/node_main.cpp](../firmware/zephyr/app_microros_node/src/node_main.cpp), [firmware/zephyr/app_microros_node/src/node_callbacks.cpp](../firmware/zephyr/app_microros_node/src/node_callbacks.cpp)
+- Where: [firmware/zephyr/astro_mcu_software/src/node_main.cpp](../firmware/zephyr/astro_mcu_software/src/node_main.cpp), [firmware/zephyr/astro_mcu_software/src/node_callbacks.cpp](../firmware/zephyr/astro_mcu_software/src/node_callbacks.cpp)
 - Used for:
   - readiness gates (`init_complete`, message ready bits),
   - control flags (`oled_view_switch_request`, `time_is_valid`),

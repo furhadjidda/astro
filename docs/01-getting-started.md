@@ -33,9 +33,9 @@ It includes the SDK and Python environment; `just zephyr-init` does not install
 them. Copy the private network configuration only if it does not exist:
 
 ```bash
-test -e firmware/zephyr/app_microros_node/local.conf || \
-  cp firmware/zephyr/app_microros_node/local.conf.example \
-     firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/astro_mcu_software/local.conf || \
+  cp firmware/zephyr/astro_mcu_software/local.conf.example \
+     firmware/zephyr/astro_mcu_software/local.conf
 ```
 
 Edit `local.conf` with the Pi's reachable IPv4 address, matching UDP port

@@ -27,7 +27,7 @@ files; see [Pico firmware](pico-firmware.md).
 | URDF | [burger.urdf](../ros2/src/astro_robot_description/urdf/burger.urdf) | [waffle.urdf](../ros2/src/astro_robot_description/urdf/waffle.urdf) |
 | Dynamixel parameters | [burger.yaml](../ros2/src/astro_dynamixel_odomtery/param/burger.yaml) | [waffle.yaml](../ros2/src/astro_dynamixel_odomtery/param/waffle.yaml) |
 | Navigation parameters | [burger.yaml](../ros2/src/astro_navigation/param/burger.yaml) | [waffle.yaml](../ros2/src/astro_navigation/param/waffle.yaml) |
-| RAK firmware | [burger overlay](../firmware/zephyr/app_microros_node/boards/rak_wireless_rak3312_burger.overlay) and `.conf` | [waffle overlay](../firmware/zephyr/app_microros_node/boards/rak_wireless_rak3312_waffle.overlay) and `.conf` |
+| RAK firmware | [burger overlay](../firmware/zephyr/astro_mcu_software/boards/rak_wireless_rak3312_burger.overlay) and `.conf` | [waffle overlay](../firmware/zephyr/astro_mcu_software/boards/rak_wireless_rak3312_waffle.overlay) and `.conf` |
 
 These are configuration profiles, not hardware detection. In particular,
 `robot_base.launch.py` defaults to enabling the Dynamixel driver for **both**

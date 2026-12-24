@@ -13,7 +13,7 @@ export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
 export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
 just zephyr-init
 python -m pip install "setuptools<80"
-just zephyr app_microros_node rak
+just zephyr astro_mcu_software rak
 ```
 
 Configure the app's private `local.conf` before building. `just zephyr-init`
@@ -28,7 +28,7 @@ For the RAK micro-ROS app, `ROBOT_MODEL` selects both the overlay and board
 configuration. It defaults to `waffle`; set it to `burger` for the Burger:
 
 ```bash
-ROBOT_MODEL=burger just zephyr app_microros_node rak
+ROBOT_MODEL=burger just zephyr astro_mcu_software rak
 ROBOT_MODEL=burger just zephyr-microros-rak /dev/ttyUSB0
 ```
 
@@ -66,7 +66,7 @@ appears while waiting for the ROS agent.
 
 To add a sensor page, add a `View` entry before `COUNT` and a matching entry
 in the same order in the `OLEDLayout::pages` table in
-[`src/oled_layout.cpp`](app_microros_node/src/oled_layout.cpp). Provide its
+[`src/oled_layout.cpp`](astro_mcu_software/src/oled_layout.cpp). Provide its
 availability condition and layout/value renderers, then feed its cache from
 the sensor callback. Navigation uses `COUNT` and skips unavailable entries;
 no separate page-count constant or navigation switch needs updating. A compile-time
@@ -116,7 +116,7 @@ for that build is `~/.venvs/zephyr-4.4`.
 - The micro-ROS build applies `astro_custom_modules/libraries/micro_ros/patches/rcutils-zephyr-isatty.patch`
 	to its rcutils clone. The Python environment also needs `catkin_pkg` and
 	`empy==3.3.4` for the bundled micro-ROS Jazzy build.
-- `app_microros_node/CMakeLists.txt` applies `-fpermissive` only to
+- `astro_mcu_software/CMakeLists.txt` applies `-fpermissive` only to
 	`src/wifi_handler.cpp`, to allow the C++ Ethernet API pointer conversion in
 	Zephyr 4.4. This emits a compiler warning for that conversion. The Zephyr
 	checkout itself is not modified for this workaround.
@@ -132,11 +132,11 @@ Then make these version-specific edits:
 	 remove `tf-psa-crypto` from `name-allowlist`. Zephyr 4.3.0 does not import it
 	 as a separate project.
 2. In the RAK model overlays
-	 `app_microros_node/boards/rak_wireless_rak3312_{burger,waffle}.overlay` and in
-	 `app_microros_node/boards/adafruit_feather_s3.overlay`, change the display
+	 `astro_mcu_software/boards/rak_wireless_rak3312_{burger,waffle}.overlay` and in
+	 `astro_mcu_software/boards/adafruit_feather_s3.overlay`, change the display
 	 compatible back to `solomon,ssd1306fb`.
 
-3. In `app_microros_node/CMakeLists.txt`, remove the source-specific
+3. In `astro_mcu_software/CMakeLists.txt`, remove the source-specific
 	 `-fpermissive` setting for `src/wifi_handler.cpp`; it is only needed with the
 	 Zephyr 4.4 Ethernet header.
 
@@ -155,7 +155,7 @@ west blobs fetch hal_espressif
 5. From the repository root, rebuild the RAK target:
 
 ```sh
-just zephyr app_microros_node rak
+just zephyr astro_mcu_software rak
 ```
 
 The build recipes use pristine Zephyr build directories, so they also re-clone
@@ -228,7 +228,7 @@ Console # 1
 
 This is what you should see
 ```
-(zephyr_ws) furhad@workstation:/projects/github_repos/astro/firmware/zephyr/app_sensor_node$ openocd   -f board/esp32s3-builtin.cfg
+(zephyr_ws) furhad@workstation:/projects/github_repos/astro/firmware/zephyr/examples/app_sensor_node$ openocd   -f board/esp32s3-builtin.cfg
 Open On-Chip Debugger 0.12.0+dev-gcf9c0b41c (2025-03-01-17:39)
 Licensed under GNU GPL v2
 For bug reports, read
@@ -309,7 +309,7 @@ JTAG tap: esp32s3.cpu1 tap/device found: 0x120034e5 (mfg: 0x272 (Tensilica), par
 [esp32s3.cpu1] Debug controller was reset.
 [esp32s3.cpu1] Core was reset.
 (gdb) b main
-Breakpoint 1 at 0x42000848: file /projects/github_repos/astro/firmware/zephyr/app_sensor_node/sensor_node_app/sensor_test.c, line 16.
+Breakpoint 1 at 0x42000848: file /projects/github_repos/astro/firmware/zephyr/examples/app_sensor_node/sensor_node_app/sensor_test.c, line 16.
 (gdb) r
 The program being debugged has been started already.
 Start it from the beginning? (y or n) y
@@ -317,7 +317,7 @@ Starting program: /projects/github_repos/astro/firmware/zephyr/build/app_sensor_
 Set GDB target to 'esp32s3.cpu0'
 [New Thread 2]
 
-Thread 1 "esp32s3.cpu0" hit Breakpoint 1, main () at /projects/github_repos/astro/firmware/zephyr/app_sensor_node/sensor_node_app/sensor_test.c:16
+Thread 1 "esp32s3.cpu0" hit Breakpoint 1, main () at /projects/github_repos/astro/firmware/zephyr/examples/app_sensor_node/sensor_node_app/sensor_test.c:16
 16	int main(void) {
 (gdb) n
 18	  k_sleep(K_MSEC(BNO055_TIMING_STARTUP));

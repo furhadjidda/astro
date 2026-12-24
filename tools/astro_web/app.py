@@ -19,7 +19,7 @@ CFG = ROOT / "settings.json"
 PROFILES = ROOT / "profiles.json"
 DEFAULTS = {
     "repo": ".",
-    "fw_dir": "firmware/zephyr/app_microros_node",
+    "fw_dir": "firmware/zephyr/astro_mcu_software",
     "host": "pi.local",
     "user": "ubuntu",
     "model": "waffle",

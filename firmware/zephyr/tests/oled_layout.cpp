@@ -58,7 +58,7 @@ class OLEDWrapper {
     std::string at(int x, int y) const { return text.at({x, y}); }
 };
 
-#include "../app_microros_node/src/oled_layout.cpp"
+#include "../astro_mcu_software/src/oled_layout.cpp"
 
 using View = OLEDLayout::View;
 

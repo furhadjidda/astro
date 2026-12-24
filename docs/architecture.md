@@ -114,7 +114,7 @@ Model selection alone does not choose the drive controller. See
 
 | Target | Command | Output |
 |---|---|---|
-| Zephyr app | `just zephyr app_microros_node rak` | Flashable ESP32-S3 image |
+| Zephyr app | `just zephyr astro_mcu_software rak` | Flashable ESP32-S3 image |
 | Pico firmware | `just pico pico2_w` | `.uf2` file |
 | ROS 2 host build | `just ros2` | Native install tree |
 | Pi ARM64 image | `make -C ros2 build` | Docker image |

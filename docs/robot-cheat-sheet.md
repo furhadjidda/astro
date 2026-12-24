@@ -59,12 +59,12 @@ git submodule update --init --recursive
 Create the private Zephyr configuration:
 
 ```bash
-test -e firmware/zephyr/app_microros_node/local.conf || \
-  cp firmware/zephyr/app_microros_node/local.conf.example \
-     firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/astro_mcu_software/local.conf || \
+  cp firmware/zephyr/astro_mcu_software/local.conf.example \
+     firmware/zephyr/astro_mcu_software/local.conf
 ```
 
-Edit `firmware/zephyr/app_microros_node/local.conf`:
+Edit `firmware/zephyr/astro_mcu_software/local.conf`:
 
 ```ini
 CONFIG_MICROROS_AGENT_IP="<PI_IPV4_REACHABLE_FROM_BOARD>"
@@ -76,7 +76,7 @@ CONFIG_MICROROS_WIFI_PASSWORD="<WIFI_PASSWORD>"
 Confirm it is ignored and never commit it:
 
 ```bash
-git check-ignore -v firmware/zephyr/app_microros_node/local.conf
+git check-ignore -v firmware/zephyr/astro_mcu_software/local.conf
 ```
 
 Before installing udev rules, inspect hardware serial numbers:
@@ -108,7 +108,7 @@ Run from the repository root:
 ```bash
 just zephyr-init
 python -m pip install "setuptools<80"
-just zephyr app_microros_node rak
+just zephyr astro_mcu_software rak
 just zephyr app_sensor_node rak
 just zephyr app_sensor_node feather
 just zephyr-examples rak

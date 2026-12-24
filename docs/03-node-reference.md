@@ -88,7 +88,7 @@ Zephyr is the primary firmware platform.
 
 | Application | Responsibility |
 |---|---|
-| `app_microros_node` | Network/serial micro-ROS sensor node |
+| `astro_mcu_software` | Network/serial micro-ROS sensor node |
 | `app_sensor_node` | Combined sensor application |
 | `app_bluetooth` | BLE application |
 | `app_sd_card_fs` | SD-card data logging |
@@ -98,7 +98,7 @@ Build:
 
 ```bash
 just zephyr-init
-just zephyr app_microros_node rak
+just zephyr astro_mcu_software rak
 just zephyr app_sensor_node feather
 ```
 

@@ -17,7 +17,7 @@
 # Zephyr firmware:
 #   just zephyr app_sensor_node rak        Build for RAK3112
 #   just zephyr app_sensor_node feather    Build for Adafruit Feather
-#   just zephyr-microros-rak               Build + flash app_microros_node for RAK
+#   just zephyr-microros-rak               Build + flash astro_mcu_software for RAK
 #   just zephyr-all                        Build all apps for all boards
 #   just zephyr-init                       Initialize west workspace
 #
@@ -50,7 +50,7 @@ ros2_dir     := "ros2"
 pico_sdk     := root / pico_dir / "external/pico-sdk"
 
 # Zephyr apps (excluding app_examples which needs snippet args)
-zephyr_apps  := "app_sensor_node app_microros_node app_bluetooth app_sd_card_fs"
+zephyr_apps  := "app_sensor_node astro_mcu_software app_bluetooth app_sd_card_fs"
 
 # ==============================================================================
 # Default: show help
@@ -146,7 +146,7 @@ zephyr app board: (_zephyr-board-check board)
     #!/usr/bin/env bash
     set -euo pipefail
     eval "$(just _zephyr-board-vars {{ board }})"
-    if [[ "{{ app }}" == app_microros_node && "{{ board }}" == rak ]]; then
+    if [[ "{{ app }}" == astro_mcu_software && "{{ board }}" == rak ]]; then
         model="${ROBOT_MODEL:-waffle}"
         case "$model" in
             burger|waffle) ;;
@@ -155,15 +155,19 @@ zephyr app board: (_zephyr-board-check board)
         overlay="boards/rak_wireless_rak3312_${model}.overlay"
         conf="boards/rak_wireless_rak3312_${model}.conf"
     fi
+    app_dir="{{ app }}"
+    case "{{ app }}" in
+        app_sensor_node|app_bluetooth|app_sd_card_fs) app_dir="examples/{{ app }}" ;;
+    esac
     cd {{ zephyr_dir }}
     west build -p always \
         -b "${zephyr_board}" \
         -d "build/{{ app }}" \
         --sysbuild \
-        {{ app }} \
+        "${app_dir}" \
         -- -DDTC_OVERLAY_FILE="${overlay}" -DEXTRA_CONF_FILE="${conf}"
 
-# Build app_examples with flash/psram snippets
+# Build examples/app_examples with flash/psram snippets
 [group('zephyr')]
 zephyr-examples board: (_zephyr-board-check board)
     #!/usr/bin/env bash
@@ -175,7 +179,7 @@ zephyr-examples board: (_zephyr-board-check board)
         -d build/app_examples \
         -S "${flash_snippet}" -S "${psram_snippet}" \
         --sysbuild \
-        app_examples \
+        examples/app_examples \
         -- -DDTC_OVERLAY_FILE="${overlay}" -DEXTRA_CONF_FILE="${conf}"
 
 # Build all Zephyr apps for all boards
@@ -192,14 +196,14 @@ zephyr-all:
         just zephyr-examples "${board}"
     done
 
-# Build + flash app_microros_node for RAK (override device: just zephyr-microros-rak /dev/ttyUSB0)
+# Build + flash astro_mcu_software for RAK (override device: just zephyr-microros-rak /dev/ttyUSB0)
 [group('zephyr')]
 zephyr-microros-rak esp_device="/dev/rak_19001_esp32s3":
     #!/usr/bin/env bash
     set -euo pipefail
-    just zephyr app_microros_node rak
+    just zephyr astro_mcu_software rak
     cd {{ zephyr_dir }}
-    west flash --esp-device "{{ esp_device }}" --build-dir build/app_microros_node/
+    west flash --esp-device "{{ esp_device }}" --build-dir build/astro_mcu_software/
 
 # ==============================================================================
 # ROS 2
@@ -248,7 +252,7 @@ clean-zephyr:
 [group('clean'), confirm("Remove micro-ROS library artifacts?")]
 clean-zephyr-microros:
     rm -rf {{ zephyr_dir }}/build/app_sensor_node/app_sensor_node/micro_ros \
-           {{ zephyr_dir }}/build/app_microros_node/app_microros_node/micro_ros \
+           {{ zephyr_dir }}/build/astro_mcu_software/astro_mcu_software/micro_ros \
            {{ zephyr_dir }}/build/app_bluetooth/app_bluetooth/micro_ros \
            {{ zephyr_dir }}/build/app_sd_card_fs/app_sd_card_fs/micro_ros \
            {{ zephyr_dir }}/build/app_examples/app_examples/micro_ros

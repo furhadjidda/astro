@@ -79,7 +79,7 @@ jobs:
           west help build >/dev/null
 
           west build -p always -b "$BOARD" -d build/app_sensor_node \
-            --sysbuild app_sensor_node -- \
+            --sysbuild examples/app_sensor_node -- \
             -DDTC_OVERLAY_FILE="$OVERLAY" -DEXTRA_CONF_FILE="$CONF"
 
           if [ "$BUILD_MICRO_ROS" = "true" ]; then
@@ -89,7 +89,7 @@ jobs:
           fi
 
           west build -p always -b "$BOARD" -d build/app_examples \
-            -S "$FLASH" -S "$PSRAM" --sysbuild app_examples -- \
+            -S "$FLASH" -S "$PSRAM" --sysbuild examples/app_examples -- \
             -DDTC_OVERLAY_FILE="$OVERLAY" -DEXTRA_CONF_FILE="$CONF"
           '
 

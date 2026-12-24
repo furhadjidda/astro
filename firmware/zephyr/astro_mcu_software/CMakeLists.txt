@@ -13,7 +13,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/local.conf")
 endif()
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
-project(microros_node)
+project(astro_mcu_software)
 set(ASTRO_ROBOT_NAMESPACE "robot1")
 if(DEFINED ENV{ASTRO_ROBOT_NAMESPACE} AND NOT "$ENV{ASTRO_ROBOT_NAMESPACE}" STREQUAL "")
     set(ASTRO_ROBOT_NAMESPACE "$ENV{ASTRO_ROBOT_NAMESPACE}")

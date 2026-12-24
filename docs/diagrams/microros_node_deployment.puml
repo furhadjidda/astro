@@ -11,7 +11,7 @@ node "Raspberry Pi 4\nUbuntu 22.04 host + ROS 2 Jazzy container" as PI4 #E8FDE8 
 }
 
 node "ESP32-S3 Board\n(RAK3112 / Feather S3)" as ESP #FFF8E1 {
-  artifact "app_microros_node" as App
+  artifact "astro_mcu_software" as App
 
   node "Zephyr Kernel" as Zephyr {
     artifact "Main Thread" as MainThread
