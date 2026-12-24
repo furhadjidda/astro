@@ -1,6 +1,7 @@
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch_ros.actions import Node, PushRosNamespace
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.substitutions import (
     LaunchConfiguration,
     PathJoinSubstitution,
@@ -48,6 +49,8 @@ def generate_launch_description():
         ),
     )
     use_sim_time = LaunchConfiguration("use_sim_time", default="false")
+    diagnostics_disk_path = LaunchConfiguration("diagnostics_disk_path", default="/")
+    diagnostics_config = LaunchConfiguration("diagnostics_config")
 
     urdf_file_name = f"urdf/{robot_model}.urdf"
     urdf = os.path.join(
@@ -64,9 +67,21 @@ def generate_launch_description():
         "enable_oak": "false",
         "enable_dynamixel": "true",
         "enable_foxglove": "false",
+        "enable_diagnostics": "true",
     }
 
     ld = LaunchDescription()
+    ld.add_action(DeclareLaunchArgument(
+        "diagnostics_disk_path", default_value="/",
+        description="Filesystem path to monitor for disk usage",
+    ))
+    ld.add_action(DeclareLaunchArgument(
+        "diagnostics_config",
+        default_value=PathJoinSubstitution(
+            [FindPackageShare("astro_sensor"), "config", "diagnostics.yaml"]
+        ),
+        description="Diagnostics parameter file",
+    ))
     ld.add_action(
         DeclareLaunchArgument(
             "robot_namespace",
@@ -258,6 +273,7 @@ def generate_launch_description():
         name="astro_ros_odometry",
         parameters=[
             {"frame_prefix": frame_prefix},
+            {"enable_diagnostics": ParameterValue(LaunchConfiguration("enable_diagnostics"), value_type=bool)},
             PathJoinSubstitution(
                 [
                     FindPackageShare("astro_dynamixel_odometry"),
@@ -372,6 +388,20 @@ def generate_launch_description():
         output="screen",
     )
 
+    astro_diagnostics = Node(
+        package="astro_sensor",
+        executable="astro_diagnostics",
+        name="astro_diagnostics",
+        output="screen",
+        parameters=[diagnostics_config, {
+            "disk_path": diagnostics_disk_path,
+            "watch_motors": ParameterValue(LaunchConfiguration("enable_dynamixel"), value_type=bool),
+            "watch_firmware": ParameterValue(LaunchConfiguration("enable_microros"), value_type=bool),
+            "watch_streams": ParameterValue(LaunchConfiguration("enable_microros"), value_type=bool),
+        }],
+        condition=is_enabled("enable_diagnostics"),
+    )
+
     ld.add_action(
         IncludeLaunchDescription(
             FrontendLaunchDescriptionSource(
@@ -403,6 +433,7 @@ def generate_launch_description():
                 joint_state_publisher,
                 ros_time_publisher,
                 astro_sensor_publisher,
+                astro_diagnostics,
             ]
         )
     )

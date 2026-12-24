@@ -1,0 +1,20 @@
+/**:
+  ros__parameters:
+    streams.iim42652_imu_raw.enabled: true
+    streams.iim42652_imu_raw.expected_rate_hz: 50.0
+    streams.iim42652_imu_raw.timeout_s: 3.0
+    streams.iim42652_imu_raw.stationary_spike_limit_m_s2: -1.0
+    streams.bno055_imu_raw.enabled: false
+    streams.bno055_imu_raw.expected_rate_hz: 5.0
+    streams.bno055_imu_raw.timeout_s: 3.0
+    streams.ublox_gnss_raw.enabled: true
+    streams.ublox_gnss_raw.expected_rate_hz: 1.0
+    streams.ublox_gnss_raw.timeout_s: 5.0
+    streams.mtk3333_gnss_raw.enabled: false
+    streams.mtk3333_gnss_raw.expected_rate_hz: 1.0
+    streams.mtk3333_gnss_raw.timeout_s: 5.0
+    watchdog_timeout_s: 10.0
+    cpu_usage_warn_percent: -1.0
+    cpu_temperature_warn_c: -1.0
+    memory_warn_percent: -1.0
+    disk_warn_percent: -1.0

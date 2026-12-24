@@ -81,6 +81,9 @@ static void fill_nav_sat_fix(GnssState& state, const struct device* dev, const s
         sensor_msgs__msg__NavSatStatus__SERVICE_GPS | sensor_msgs__msg__NavSatStatus__SERVICE_GLONASS;
 
     double hdop = data->info.hdop / 1e3;
+    atomic_set(&state.hdop_milli,
+               data->info.fix_status != GNSS_FIX_STATUS_NO_FIX && data->info.hdop <= INT32_MAX ?
+                   static_cast<atomic_val_t>(data->info.hdop) : 0);
     double variance = (hdop * 5.0) * (hdop * 5.0);
     memset(state.msg.position_covariance, 0, sizeof(state.msg.position_covariance));
     state.msg.position_covariance[0] = variance;
@@ -125,6 +128,7 @@ GNSS_DATA_CALLBACK_DEFINE(mtk3333_gnss, mtk3333_gnss_data_cb);
 static void mtk3333_satellites_cb(const struct device* dev, const struct gnss_satellite* satellites, uint16_t size) {
     ARG_UNUSED(dev);
     count_satellites(&mtk3333_state.satellites_tracked, satellites, size, "mtk3333");
+    atomic_set(&mtk3333_state.satellites_valid, 1);
 }
 GNSS_SATELLITES_CALLBACK_DEFINE(mtk3333_gnss, mtk3333_satellites_cb);
 #endif /* CONFIG_GNSS_SATELLITES */
@@ -148,6 +152,7 @@ GNSS_DATA_CALLBACK_DEFINE(ublox_gnss, ublox_gnss_data_cb);
 static void ublox_satellites_cb(const struct device* dev, const struct gnss_satellite* satellites, uint16_t size) {
     ARG_UNUSED(dev);
     count_satellites(&ublox_state.satellites_tracked, satellites, size, "ublox");
+    atomic_set(&ublox_state.satellites_valid, 1);
 }
 GNSS_SATELLITES_CALLBACK_DEFINE(ublox_gnss, ublox_satellites_cb);
 #endif /* CONFIG_GNSS_SATELLITES */

@@ -40,6 +40,16 @@ model for the firmware build as well.
 
 Note # 1: All the Zephyr supported board are listed here - https://docs.zephyrproject.org/latest/boards/index.html#
 
+### micro-ROS IMU publication diagnostics
+
+The IIM42652 callback logs `IIM42652 rcl_publish succeeded` at debug level after
+each successful publish API call, or `IIM42652 rcl_publish failed: <code>` at
+error level on failure. Success means `rcl_publish` returned `RCL_RET_OK`; it
+does not confirm delivery to the agent or a subscriber, since this publisher
+uses best-effort QoS. Compare these logs with received ROS messages when
+investigating dropouts. Per-message debug logging at approximately 50 Hz adds
+logging overhead.
+
 ### micro-ROS OLED pages
 
 The button and auto-rotation cycle through one full-width page per enabled GPS

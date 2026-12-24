@@ -92,6 +92,9 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 | `oak_cam_pos_x/y/z` | `0.0` | Measured mounting translation in metres |
 | `oak_cam_roll/pitch/yaw` | `0.0` | Measured mounting rotation in radians |
 | `enable_dynamixel` | `true` | Start Dynamixel servo driver with odometry |
+| `enable_diagnostics` | `true` | Monitor host, sensor streams, firmware and Dynamixel |
+| `diagnostics_config` | `astro_sensor/config/diagnostics.yaml` | Sensor and host diagnostics parameters |
+| `diagnostics_disk_path` | `/` | Filesystem path for disk usage; Compose uses `/host/root` |
 | `enable_foxglove` | `false` | Start Foxglove bridge on `127.0.0.1:8765` |
 | `microros_transport` | `serial` | micro-ROS transport: `serial` or `udp` |
 | `microros_dev` | `/dev/ttyACM0` | Serial device for micro-ROS agent |
@@ -109,4 +112,5 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 - `foxglove_bridge` — Foxglove WebSocket bridge (when enabled)
 - `ros_time_publisher` — 1 kHz clock for micro-ROS sync
 - `astro_sensor` — Sensor timestamp synchronization
+- `astro_diagnostics` — Standard host, sensor and source-health diagnostics
 - Static TF publishers: `base_link → base_footprint`, `imu_link`, `laser`, `camera_link`

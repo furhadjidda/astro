@@ -60,30 +60,40 @@ void NodeCallbacks::bno055ImuTimerCallback(rcl_timer_t* timer, int64_t last_call
 
     int rc = sensor_sample_fetch(ctx_.bno055->dev);
     if (rc < 0) {
+        ++ctx_.bno055->health.read_failures;
+        ctx_.bno055->health.last_read_error = rc;
         LOG_ERR("BNO055 sensor_sample_fetch error: %d", rc);
         return;
     }
 
     rc = sensor_channel_get(ctx_.bno055->dev, static_cast<sensor_channel>(BNO055_SENSOR_CHAN_EULER_YRP), eul);
     if (rc < 0) {
+        ++ctx_.bno055->health.read_failures;
+        ctx_.bno055->health.last_read_error = rc;
         LOG_ERR("BNO055 sensor_channel_get euler error: %d", rc);
         return;
     }
 
     rc = sensor_channel_get(ctx_.bno055->dev, static_cast<sensor_channel>(BNO055_SENSOR_CHAN_QUATERNION_WXYZ), quat);
     if (rc < 0) {
+        ++ctx_.bno055->health.read_failures;
+        ctx_.bno055->health.last_read_error = rc;
         LOG_ERR("BNO055 sensor_channel_get quaternion error: %d", rc);
         return;
     }
 
     rc = sensor_channel_get(ctx_.bno055->dev, static_cast<sensor_channel>(BNO055_SENSOR_CHAN_LINEAR_ACCEL_XYZ), accel);
     if (rc < 0) {
+        ++ctx_.bno055->health.read_failures;
+        ctx_.bno055->health.last_read_error = rc;
         LOG_ERR("BNO055 sensor_channel_get accel error: %d", rc);
         return;
     }
 
     rc = sensor_channel_get(ctx_.bno055->dev, static_cast<sensor_channel>(BNO055_SENSOR_CHAN_GRAVITY_XYZ), gyro);
     if (rc < 0) {
+        ++ctx_.bno055->health.read_failures;
+        ctx_.bno055->health.last_read_error = rc;
         LOG_ERR("BNO055 sensor_channel_get gyro error: %d", rc);
         return;
     }
@@ -122,7 +132,13 @@ void NodeCallbacks::bno055ImuTimerCallback(rcl_timer_t* timer, int64_t last_call
              ctx_.bno055->msg.orientation.y, ctx_.bno055->msg.orientation.z);
     ctx_.storage->log_write(buffer);
 
-    RCSOFTCHECK(rcl_publish(&ctx_.bno055->publisher, &ctx_.bno055->msg, NULL));
+    ++ctx_.bno055->health.publish_attempts;
+    const rcl_ret_t publish_rc = rcl_publish(&ctx_.bno055->publisher, &ctx_.bno055->msg, NULL);
+    if (publish_rc != RCL_RET_OK) {
+        ++ctx_.bno055->health.publish_failures;
+        ctx_.bno055->health.last_publish_error = publish_rc;
+        LOG_ERR("BNO055 rcl_publish failed: %d", publish_rc);
+    }
 }
 #endif
 
@@ -146,7 +162,13 @@ void NodeCallbacks::gnssPublishTimerCallback(rcl_timer_t* timer, int64_t last_ca
         k_spin_unlock(&ctx_.mtk3333->msg_lock, key);
 
         if (should_publish) {
-            RCSOFTCHECK(rcl_publish(&ctx_.mtk3333->publisher, &snapshot, NULL));
+            ++ctx_.mtk3333->health.publish_attempts;
+            const rcl_ret_t rc = rcl_publish(&ctx_.mtk3333->publisher, &snapshot, NULL);
+            if (rc != RCL_RET_OK) {
+                ++ctx_.mtk3333->health.publish_failures;
+                ctx_.mtk3333->health.last_publish_error = rc;
+                LOG_ERR("MTK3333 rcl_publish failed: %d", rc);
+            }
             if (ctx_.oled_layout != nullptr) {
                 ctx_.oled_layout->display_gps(OLEDLayout::View::MTK3333, snapshot.latitude, snapshot.longitude,
                                              snapshot.altitude, (int)atomic_get(&ctx_.mtk3333->satellites_tracked));
@@ -174,7 +196,13 @@ void NodeCallbacks::gnssPublishTimerCallback(rcl_timer_t* timer, int64_t last_ca
         k_spin_unlock(&ctx_.ublox->msg_lock, key);
 
         if (should_publish) {
-            RCSOFTCHECK(rcl_publish(&ctx_.ublox->publisher, &snapshot, NULL));
+            ++ctx_.ublox->health.publish_attempts;
+            const rcl_ret_t rc = rcl_publish(&ctx_.ublox->publisher, &snapshot, NULL);
+            if (rc != RCL_RET_OK) {
+                ++ctx_.ublox->health.publish_failures;
+                ctx_.ublox->health.last_publish_error = rc;
+                LOG_ERR("u-blox rcl_publish failed: %d", rc);
+            }
             if (ctx_.oled_layout != nullptr) {
                 ctx_.oled_layout->display_gps(OLEDLayout::View::UBLOX, snapshot.latitude, snapshot.longitude,
                                              snapshot.altitude, (int)atomic_get(&ctx_.ublox->satellites_tracked));
@@ -239,18 +267,24 @@ void NodeCallbacks::iim42652TimerCallback(rcl_timer_t* timer, int64_t last_call_
 
     int rc = sensor_sample_fetch(ctx_.iim42652->dev);
     if (rc < 0) {
+        ++ctx_.iim42652->health.read_failures;
+        ctx_.iim42652->health.last_read_error = rc;
         LOG_ERR("IIM42652 sensor_sample_fetch error: %d", rc);
         return;
     }
 
     rc = sensor_channel_get(ctx_.iim42652->dev, SENSOR_CHAN_ACCEL_XYZ, accel);
     if (rc < 0) {
+        ++ctx_.iim42652->health.read_failures;
+        ctx_.iim42652->health.last_read_error = rc;
         LOG_ERR("IIM42652 sensor_channel_get accel error: %d", rc);
         return;
     }
 
     rc = sensor_channel_get(ctx_.iim42652->dev, SENSOR_CHAN_GYRO_XYZ, gyro);
     if (rc < 0) {
+        ++ctx_.iim42652->health.read_failures;
+        ctx_.iim42652->health.last_read_error = rc;
         LOG_ERR("IIM42652 sensor_channel_get gyro error: %d", rc);
         return;
     }
@@ -286,7 +320,15 @@ void NodeCallbacks::iim42652TimerCallback(rcl_timer_t* timer, int64_t last_call_
     snprintf(buffer, sizeof(buffer), "iim42652 X=%.3f Y=%.3f Z=%.3f", ctx_.iim42652->msg.linear_acceleration.x,
              ctx_.iim42652->msg.linear_acceleration.y, ctx_.iim42652->msg.linear_acceleration.z);
     ctx_.storage->log_write(buffer);
-    RCSOFTCHECK(rcl_publish(&ctx_.iim42652->publisher, &ctx_.iim42652->msg, NULL));
+    ++ctx_.iim42652->health.publish_attempts;
+    const rcl_ret_t publish_rc = rcl_publish(&ctx_.iim42652->publisher, &ctx_.iim42652->msg, NULL);
+    if (publish_rc == RCL_RET_OK) {
+        LOG_DBG("IIM42652 rcl_publish succeeded");
+    } else {
+        ++ctx_.iim42652->health.publish_failures;
+        ctx_.iim42652->health.last_publish_error = publish_rc;
+        LOG_ERR("IIM42652 rcl_publish failed: %d", publish_rc);
+    }
 }
 
 void NodeCallbacks::lps22hbTimerCallback(rcl_timer_t* timer, int64_t last_call_time) {

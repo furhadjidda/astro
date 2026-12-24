@@ -16,6 +16,9 @@
  */
 
 #include <errno.h>
+#include <diagnostic_msgs/msg/diagnostic_array.h>
+#include <diagnostic_msgs/msg/diagnostic_status.h>
+#include <diagnostic_msgs/msg/key_value.h>
 #include <microros_transports.h>
 #include <rcl/rcl.h>
 #include <rclc/executor.h>
@@ -101,6 +104,7 @@ static rclc_executor_t executor;
 static rcl_timer_t time_sync_timer;
 static rcl_timer_t oled_view_timer;
 static rcl_publisher_t firmware_version_publisher;
+static rcl_publisher_t diagnostics_publisher;
 static rcl_timer_t firmware_identity_timer;
 static std_msgs__msg__String firmware_version_message;
 #ifdef ASTRO_FIRMWARE_BUILD_ID
@@ -108,12 +112,107 @@ static rcl_publisher_t firmware_id_publisher;
 static std_msgs__msg__String firmware_id_message;
 #endif
 
+static rosidl_runtime_c__String diagnostic_string(char* value) {
+    const size_t length = strlen(value);
+    return {value, length, length + 1};
+}
+
+static void publish_sensor_health(const char* device_name, SensorHealth& health, bool ready, int satellites, int hdop) {
+    char name[sizeof(ASTRO_ROBOT_NAMESPACE) + 32];
+    char hardware_id[sizeof(ASTRO_ROBOT_NAMESPACE) + 16];
+    char message[48];
+    char keys[][32] = {"device_ready", "publish_attempts_total", "publish_failures_total",
+                       "publish_failures_window", "last_publish_error_code", "read_failures_total",
+                       "last_read_error", "satellites_tracked", "hdop"};
+    char values[9][24] = {};
+    diagnostic_msgs__msg__KeyValue entries[9] = {};
+    snprintf(name, sizeof(name), "%s/%s/firmware", ASTRO_ROBOT_NAMESPACE, device_name);
+    snprintf(hardware_id, sizeof(hardware_id), "%s/%s", ASTRO_ROBOT_NAMESPACE, device_name);
+    const uint32_t publish_failures = health.publish_failures - health.reported_publish_failures;
+    const uint32_t read_failures = health.read_failures - health.reported_read_failures;
+    snprintf(message, sizeof(message), "%s", !ready ? "Device not ready" :
+             (publish_failures || read_failures ? "Sensor or publish failures" : "Healthy"));
+    snprintf(values[0], sizeof(values[0]), "%s", ready ? "true" : "false");
+    snprintf(values[1], sizeof(values[1]), "%lu", static_cast<unsigned long>(health.publish_attempts));
+    snprintf(values[2], sizeof(values[2]), "%lu", static_cast<unsigned long>(health.publish_failures));
+    snprintf(values[3], sizeof(values[3]), "%lu", static_cast<unsigned long>(publish_failures));
+    snprintf(values[4], sizeof(values[4]), "%d", health.last_publish_error);
+    snprintf(values[5], sizeof(values[5]), "%lu", static_cast<unsigned long>(health.read_failures));
+    snprintf(values[6], sizeof(values[6]), "%d", health.last_read_error);
+    for (size_t i = 0; i < 7; ++i) {
+        entries[i].key = diagnostic_string(keys[i]);
+        entries[i].value = diagnostic_string(values[i]);
+    }
+    size_t count = 7;
+    if (satellites >= 0) {
+        snprintf(values[7], sizeof(values[7]), "%d", satellites);
+        entries[count].key = diagnostic_string(keys[7]);
+        entries[count++].value = diagnostic_string(values[7]);
+    }
+    if (hdop > 0) {
+        snprintf(values[8], sizeof(values[8]), "%d.%03d", hdop / 1000, hdop % 1000);
+        entries[count].key = diagnostic_string(keys[8]);
+        entries[count++].value = diagnostic_string(values[8]);
+    }
+
+    diagnostic_msgs__msg__DiagnosticStatus status = {};
+    status.name = diagnostic_string(name);
+    status.hardware_id = diagnostic_string(hardware_id);
+    status.message = diagnostic_string(message);
+    if (!ready) {
+        status.level = diagnostic_msgs__msg__DiagnosticStatus__ERROR;
+    } else if (publish_failures || read_failures) {
+        status.level = diagnostic_msgs__msg__DiagnosticStatus__WARN;
+    } else {
+        status.level = diagnostic_msgs__msg__DiagnosticStatus__OK;
+    }
+    status.values.data = entries;
+    status.values.size = count;
+    status.values.capacity = count;
+    diagnostic_msgs__msg__DiagnosticArray array = {};
+    char empty_frame[] = "";
+    array.header.frame_id = diagnostic_string(empty_frame);
+    const rcl_time_point_value_t now = rmw_uros_epoch_nanos();
+    array.header.stamp.sec = now / 1000000000LL;
+    array.header.stamp.nanosec = now % 1000000000LL;
+    array.status.data = &status;
+    array.status.size = 1;
+    array.status.capacity = 1;
+    const rcl_ret_t rc = rcl_publish(&diagnostics_publisher, &array, NULL);
+    if (rc == RCL_RET_OK) {
+        health.reported_publish_failures = health.publish_failures;
+        health.reported_read_failures = health.read_failures;
+    } else {
+        LOG_ERR("Diagnostic publish failed for %s: %d", device_name, rc);
+    }
+}
+
 static void publish_firmware_identity(rcl_timer_t* timer, int64_t last_call_time) {
     ARG_UNUSED(last_call_time);
     if (timer != NULL) {
         RCSOFTCHECK(rcl_publish(&firmware_version_publisher, &firmware_version_message, NULL));
 #ifdef ASTRO_FIRMWARE_BUILD_ID
         RCSOFTCHECK(rcl_publish(&firmware_id_publisher, &firmware_id_message, NULL));
+#endif
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(iim42652), okay)
+        publish_sensor_health("iim42652", iim42652_state.health,
+                              iim42652_state.dev && device_is_ready(iim42652_state.dev), -1, -1);
+#endif
+#if DT_NODE_HAS_STATUS(DT_NODELABEL(bno055), okay)
+        publish_sensor_health("bno055", bno055_state.health,
+                              bno055_state.dev && device_is_ready(bno055_state.dev), -1, -1);
+#endif
+#if DT_NODE_HAS_STATUS(DT_ALIAS(gnss), okay)
+        publish_sensor_health("mtk3333", mtk3333_state.health, device_is_ready(mtk3333_gnss),
+                              atomic_get(&mtk3333_state.satellites_valid) ?
+                                  atomic_get(&mtk3333_state.satellites_tracked) : -1,
+                              atomic_get(&mtk3333_state.hdop_milli));
+#endif
+#if DT_NODE_HAS_STATUS(DT_ALIAS(ubloxgnss), okay)
+        publish_sensor_health("ublox", ublox_state.health, device_is_ready(ublox_gnss),
+                              atomic_get(&ublox_state.satellites_valid) ?
+                                  atomic_get(&ublox_state.satellites_tracked) : -1,
+                              atomic_get(&ublox_state.hdop_milli));
 #endif
     }
 }
@@ -377,6 +476,9 @@ static int init_microros_node(void) {
     }
     RCCHECK(rclc_publisher_init_default(&firmware_version_publisher, &node,
                                         ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String), "astro/firmware_version"));
+    RCCHECK(rclc_publisher_init_best_effort(&diagnostics_publisher, &node,
+                                            ROSIDL_GET_MSG_TYPE_SUPPORT(diagnostic_msgs, msg, DiagnosticArray),
+                                            "astro/firmware_diagnostics"));
     RCCHECK(rclc_timer_init_default(&firmware_identity_timer, &support, RCL_MS_TO_NS(1000), publish_firmware_identity));
 #ifdef ASTRO_FIRMWARE_BUILD_ID
     if (!std_msgs__msg__String__init(&firmware_id_message) ||

@@ -9,6 +9,16 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 
+struct SensorHealth {
+    uint32_t publish_attempts = 0;
+    uint32_t publish_failures = 0;
+    uint32_t read_failures = 0;
+    int last_publish_error = 0;
+    int last_read_error = 0;
+    uint32_t reported_publish_failures = 0;
+    uint32_t reported_read_failures = 0;
+};
+
 /* =========================================================
  * BNO055 IMU state
  * ========================================================= */
@@ -20,6 +30,7 @@ struct Bno055State {
     rcl_publisher_t publisher;
     rcl_timer_t timer;
     sensor_msgs__msg__Imu msg;
+    SensorHealth health;
 };
 #endif
 
@@ -32,6 +43,7 @@ struct Iim42652State {
     rcl_publisher_t publisher;
     rcl_timer_t timer;
     sensor_msgs__msg__Imu msg;
+    SensorHealth health;
 };
 
 /* =========================================================
@@ -57,6 +69,9 @@ struct GnssState {
     atomic_t msg_ready;  // bit 0: new data available
     struct k_spinlock msg_lock;
     atomic_t satellites_tracked;
+    atomic_t satellites_valid;
+    atomic_t hdop_milli;
     rcl_publisher_t publisher;
+    SensorHealth health;
 };
 #endif

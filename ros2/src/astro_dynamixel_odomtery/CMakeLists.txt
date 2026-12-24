@@ -17,6 +17,7 @@ endif()
 ################################################################################
 find_package(ament_cmake REQUIRED)
 find_package(dynamixel_sdk REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(message_filters REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -36,6 +37,7 @@ find_package(turtlebot3_msgs REQUIRED)
 
 set(DEPENDENCIES
   "dynamixel_sdk"
+  "diagnostic_msgs"
   "geometry_msgs"
   "message_filters"
   "nav_msgs"
@@ -68,7 +70,9 @@ install(TARGETS ${EXECUTABLE_NAME}
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
+  find_package(ament_cmake_gtest REQUIRED)
   ament_add_pytest_test(wheel_parameters test/test_wheel_parameters.py)
+  ament_add_gtest(motor_telemetry test/test_motor_telemetry.cpp)
 endif()
 
 ################################################################################

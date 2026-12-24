@@ -75,6 +75,9 @@ class RobotModelTest(unittest.TestCase):
             "launch_ros.actions": module(
                 "launch_ros.actions", Node=Action, PushRosNamespace=Action
             ),
+            "launch_ros.parameter_descriptions": module(
+                "launch_ros.parameter_descriptions", ParameterValue=Action
+            ),
             "launch_ros.substitutions": module("launch_ros.substitutions", FindPackageShare=Action),
             "launch.substitutions": module(
                 "launch.substitutions",

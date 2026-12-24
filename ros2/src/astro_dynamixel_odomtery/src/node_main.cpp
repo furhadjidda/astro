@@ -16,9 +16,12 @@
  */
 
 #include <dynamixel_sdk/dynamixel_sdk.h>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -27,6 +30,8 @@
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <stdexcept>
+
+#include "motor_telemetry.hpp"
 
 // Constants for Dynamixel and robot parameters
 constexpr int DXL_ID_LEFT = 1;                        // Left motor ID
@@ -101,10 +106,24 @@ class OdometryNode : public rclcpp::Node {
         RCLCPP_INFO(this->get_logger(), "Wheel separation: %.3f m, radius: %.3f m",
                     wheel_separation_, wheel_radius_);
 
+        const bool enable_diagnostics = this->declare_parameter<bool>("enable_diagnostics", true);
+        motor_temperature_warn_c_ = this->declare_parameter<double>("diagnostics.temperature_warn_c", -1.0);
+        motor_load_warn_percent_ = this->declare_parameter<double>("diagnostics.load_warn_percent", -1.0);
+        if (!std::isfinite(motor_temperature_warn_c_) || !std::isfinite(motor_load_warn_percent_) ||
+            (motor_temperature_warn_c_ < 0 && motor_temperature_warn_c_ != -1) ||
+            (motor_load_warn_percent_ < 0 && motor_load_warn_percent_ != -1)) {
+            throw std::invalid_argument("Motor warning thresholds must be non-negative or -1");
+        }
+
         odom_publisher_ = this->create_publisher<nav_msgs::msg::Odometry>("odom", 10);
         cmd_vel_subscriber_ = this->create_subscription<geometry_msgs::msg::Twist>(
             "cmd_vel", 10, std::bind(&OdometryNode::cmdVelCallback, this, std::placeholders::_1));
         tf_broadcaster_ = std::make_shared<tf2_ros::TransformBroadcaster>(this);
+        if (enable_diagnostics) {
+            diagnostics_publisher_ = this->create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics", 10);
+            diagnostics_timer_ = this->create_wall_timer(std::chrono::milliseconds(500),
+                                                         std::bind(&OdometryNode::updateDiagnostics, this));
+        }
 
         // Dynamixel initialization
         port_handler_ = dynamixel::PortHandler::getPortHandler(DEVICENAME);
@@ -150,6 +169,115 @@ class OdometryNode : public rclcpp::Node {
     }
 
    private:
+    struct MotorHealth {
+        uint32_t failures = 0;
+        int last_comm_result = COMM_SUCCESS;
+        uint8_t last_packet_error = 0;
+        bool control_valid = false;
+        bool telemetry_valid = false;
+        bool control_error = false;
+        bool telemetry_error = false;
+        bool torque_enabled = false;
+        uint8_t hardware_error = 0;
+        double load_percent = 0;
+        double velocity_rpm = 0;
+        double voltage_v = 0;
+        uint8_t temperature_c = 0;
+        std::chrono::steady_clock::time_point control_time;
+        std::chrono::steady_clock::time_point telemetry_time;
+    };
+
+    void updateDiagnostics() {
+        const size_t index = diagnostics_step_ % 2;
+        const bool telemetry = (diagnostics_step_ / 2) % 2;
+        diagnostics_step_ = (diagnostics_step_ + 1) % 4;
+        const int id = index == 0 ? DXL_ID_LEFT : DXL_ID_RIGHT;
+        auto& health = motor_health_[index];
+        std::array<uint8_t, 21> data{};
+        uint8_t packet_error = 0;
+        const int result = packet_handler_->readTxRx(port_handler_, id, telemetry ? 126 : 64,
+                                                      telemetry ? 21 : 7, data.data(), &packet_error);
+        health.last_comm_result = result;
+        health.last_packet_error = packet_error;
+        (telemetry ? health.telemetry_error : health.control_error) = result != COMM_SUCCESS || packet_error != 0;
+        if (result != COMM_SUCCESS || packet_error != 0) {
+            ++health.failures;
+            RCLCPP_WARN(this->get_logger(), "Dynamixel %d diagnostic read failed: %s, packet error %u",
+                        id, packet_handler_->getTxRxResult(result), packet_error);
+        } else if (telemetry) {
+            const auto decoded = decodeMotorTelemetry(data);
+            health.load_percent = decoded.load_percent;
+            health.velocity_rpm = decoded.velocity_rpm;
+            health.voltage_v = decoded.voltage_v;
+            health.temperature_c = decoded.temperature_c;
+            health.telemetry_valid = true;
+            health.telemetry_time = std::chrono::steady_clock::now();
+        } else {
+            health.torque_enabled = data[0] != 0;
+            health.hardware_error = data[6];
+            health.control_valid = true;
+            health.control_time = std::chrono::steady_clock::now();
+        }
+
+        diagnostic_msgs::msg::DiagnosticArray array;
+        array.header.stamp = this->now();
+        for (size_t i = 0; i < motor_health_.size(); ++i) {
+            const auto& motor = motor_health_[i];
+            diagnostic_msgs::msg::DiagnosticStatus status;
+            const std::string robot = this->get_namespace() == std::string("/") ?
+                                      "robot" : std::string(this->get_namespace()).substr(1);
+            status.name = robot + "/motors/" + (i == 0 ? "left" : "right");
+            status.hardware_id = robot + "/dynamixel/" + std::to_string(i == 0 ? DXL_ID_LEFT : DXL_ID_RIGHT);
+            auto add = [&status](const std::string& key, const std::string& value) {
+                diagnostic_msgs::msg::KeyValue entry;
+                entry.key = key;
+                entry.value = value;
+                status.values.push_back(entry);
+            };
+            const auto now = std::chrono::steady_clock::now();
+            const double control_age = motor.control_valid ?
+                std::chrono::duration<double>(now - motor.control_time).count() : -1;
+            const double telemetry_age = motor.telemetry_valid ?
+                std::chrono::duration<double>(now - motor.telemetry_time).count() : -1;
+            if (motor.control_error || motor.telemetry_error || motor.hardware_error) {
+                status.level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
+                status.message = "Motor communication or hardware error";
+            } else if (!motor.control_valid || !motor.telemetry_valid) {
+                status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
+                status.message = "Waiting for motor telemetry";
+            } else if (control_age > 5.0 || telemetry_age > 5.0) {
+                status.level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
+                status.message = "Motor telemetry stale";
+            } else if (!motor.torque_enabled ||
+                       (motor_temperature_warn_c_ >= 0 && motor.temperature_c >= motor_temperature_warn_c_) ||
+                       (motor_load_warn_percent_ >= 0 &&
+                        std::abs(motor.load_percent) >= motor_load_warn_percent_)) {
+                status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
+                status.message = "Motor torque disabled or warning threshold exceeded";
+            } else {
+                status.level = diagnostic_msgs::msg::DiagnosticStatus::OK;
+                status.message = "Motor telemetry available";
+            }
+            add("diagnostic_read_failures_total", std::to_string(motor.failures));
+            add("last_communication_result", std::to_string(motor.last_comm_result));
+            add("last_packet_error", std::to_string(motor.last_packet_error));
+            add("control_age_s", control_age < 0 ? "unavailable" : std::to_string(control_age));
+            add("telemetry_age_s", telemetry_age < 0 ? "unavailable" : std::to_string(telemetry_age));
+            if (motor.control_valid) {
+                add("torque_enabled", motor.torque_enabled ? "true" : "false");
+                add("hardware_error_bits", std::to_string(motor.hardware_error));
+            }
+            if (motor.telemetry_valid) {
+                add("reported_load_percent", std::to_string(motor.load_percent));
+                add("velocity_rpm", std::to_string(motor.velocity_rpm));
+                add("voltage_v", std::to_string(motor.voltage_v));
+                add("temperature_c", std::to_string(motor.temperature_c));
+            }
+            array.status.push_back(std::move(status));
+        }
+        diagnostics_publisher_->publish(array);
+    }
+
     /**
      * @brief Enables the torque for a specified motor.
      *
@@ -414,6 +542,12 @@ class OdometryNode : public rclcpp::Node {
     rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_subscriber_;
     std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
     rclcpp::TimerBase::SharedPtr timer_;
+    rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diagnostics_publisher_;
+    rclcpp::TimerBase::SharedPtr diagnostics_timer_;
+    std::array<MotorHealth, 2> motor_health_{};
+    size_t diagnostics_step_ = 0;
+    double motor_temperature_warn_c_ = -1;
+    double motor_load_warn_percent_ = -1;
     std::string frame_prefix_;
 
     std::string prefixedFrame(const std::string &frame) const {
