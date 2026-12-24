@@ -36,7 +36,10 @@ sudo -A apt-get install -y \
     python3-rosdep python3-vcstool \
     ros-jazzy-depthai-ros-v3 ros-jazzy-diagnostic-updater \
     ros-jazzy-librealsense2 ros-jazzy-micro-ros-msgs \
-    ros-jazzy-realsense2-camera ros-jazzy-turtlebot3-msgs
+    ros-jazzy-realsense2-camera ros-jazzy-turtlebot3-msgs \
+    ros-jazzy-foxglove-bridge ros-jazzy-plotjuggler-ros \
+    ros-jazzy-rqt ros-jazzy-rqt-common-plugins ros-jazzy-rviz2 \
+    ros-jazzy-rmw-cyclonedds-cpp
 
 vcs import --skip-existing . < astro.repos
 if ! git -C src/external/micro-ROS-Agent symbolic-ref -q HEAD | grep -Fxq refs/heads/jazzy; then

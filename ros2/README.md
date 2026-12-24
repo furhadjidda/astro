@@ -80,11 +80,12 @@ being selected instead of the distrobox's ROS-compatible system Python. The
 script does not build the workspace. Keep Docker access available inside the
 distrobox, or run image/deployment commands from the host.
 
-#### Run RViz and rqt in Distrobox
+#### Run RViz, rqt, PlotJuggler, and Foxglove in Distrobox
 
 The setup uses the ROS Base image, which does not include the desktop tools.
-From a graphical session on the development host, enter the existing box and
-install the tools once:
+For a new box, `scripts/setup-distrobox.sh` installs the tools below. For an
+existing box, or if setup was interrupted, enter it from a graphical session
+on the development host and install them once:
 
 ```bash
 # On the development host:
@@ -94,7 +95,8 @@ distrobox enter astro-jazzy
 # Inside astro-jazzy:
 sudo -A apt-get update
 sudo -A apt-get install -y ros-jazzy-rviz2 ros-jazzy-rqt \
-  ros-jazzy-rqt-graph ros-jazzy-rmw-cyclonedds-cpp
+  ros-jazzy-rqt-common-plugins ros-jazzy-plotjuggler-ros \
+  ros-jazzy-foxglove-bridge ros-jazzy-rmw-cyclonedds-cpp
 ```
 
 In each new Distrobox terminal, source ROS before running a tool:
@@ -106,11 +108,24 @@ export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 rviz2
 ```
 
-Use another Distrobox terminal with the same environment for `rqt` or
-`ros2 run rqt_graph rqt_graph`. If the Astro workspace has been built and you
-need its packages or message types, also run
+Use another Distrobox terminal with the same environment for rqt, for example
+`rqt` or `ros2 run rqt_graph rqt_graph`, or for PlotJuggler:
+
+```bash
+plotjuggler
+```
+
+If the Astro workspace has been built and you need its packages or message
+types, also run
 `source /path/to/astro/ros2/install/setup.bash` after sourcing Jazzy. Use
 `exit` to leave the box; re-enter it with `distrobox enter astro-jazzy`.
+
+The repository's robot bring-up already declares and the runtime image already
+includes `foxglove_bridge`; enable it with `ENABLE_FOXGLOVE=true` when
+deploying, then connect the Foxglove desktop or web application to
+`ws://127.0.0.1:8765`. Foxglove Studio is not a ROS apt package and is
+installed separately on the host. The bridge is the ROS-side package needed in
+the Distrobox or robot container.
 
 To see the robot's ROS graph, start its ROS container and use the same domain
 and compatible middleware; the deployment defaults above use domain `10` and
@@ -145,7 +160,10 @@ sudo -A apt-get install -y \
   python3-rosdep python3-vcstool \
   ros-jazzy-depthai-ros-v3 ros-jazzy-diagnostic-updater \
   ros-jazzy-librealsense2 ros-jazzy-micro-ros-msgs \
-  ros-jazzy-realsense2-camera ros-jazzy-turtlebot3-msgs
+  ros-jazzy-realsense2-camera ros-jazzy-turtlebot3-msgs \
+  ros-jazzy-foxglove-bridge ros-jazzy-plotjuggler-ros \
+  ros-jazzy-rqt ros-jazzy-rqt-common-plugins ros-jazzy-rviz2 \
+  ros-jazzy-rmw-cyclonedds-cpp
 vcs import --skip-existing . < astro.repos
 git -C src/external/micro-ROS-Agent status -sb
 ```
