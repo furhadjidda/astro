@@ -51,7 +51,7 @@
 	status = "okay";
 	pinctrl-0 = <&i2c0_default>;
 	pinctrl-names = "default";
-	clock-frequency = <I2C_BITRATE_FAST>;
+	clock-frequency = <I2C_BITRATE_STANDARD>;
     bno055: bno055@28 {
         status = "disabled";
         compatible = "bosch,bno055";
