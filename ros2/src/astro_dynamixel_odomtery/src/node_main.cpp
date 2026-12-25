@@ -16,13 +16,13 @@
  */
 
 #include <dynamixel_sdk/dynamixel_sdk.h>
-#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <geometry_msgs/msg/twist.hpp>
@@ -98,13 +98,12 @@ class OdometryNode : public rclcpp::Node {
         wheel_parameter.read_only = true;
         wheel_separation_ = this->declare_parameter<double>("wheels.separation", 0.287, wheel_parameter);
         wheel_radius_ = this->declare_parameter<double>("wheels.radius", 0.033, wheel_parameter);
-        if (!std::isfinite(wheel_separation_) || wheel_separation_ <= 0.0 ||
-            !std::isfinite(wheel_radius_) || wheel_radius_ <= 0.0) {
+        if (!std::isfinite(wheel_separation_) || wheel_separation_ <= 0.0 || !std::isfinite(wheel_radius_) ||
+            wheel_radius_ <= 0.0) {
             RCLCPP_ERROR(this->get_logger(), "Wheel separation and radius must be finite and positive");
             throw std::invalid_argument("Wheel separation and radius must be finite and positive");
         }
-        RCLCPP_INFO(this->get_logger(), "Wheel separation: %.3f m, radius: %.3f m",
-                    wheel_separation_, wheel_radius_);
+        RCLCPP_INFO(this->get_logger(), "Wheel separation: %.3f m, radius: %.3f m", wheel_separation_, wheel_radius_);
 
         const bool enable_diagnostics = this->declare_parameter<bool>("enable_diagnostics", true);
         motor_temperature_warn_c_ = this->declare_parameter<double>("diagnostics.temperature_warn_c", -1.0);
@@ -195,15 +194,15 @@ class OdometryNode : public rclcpp::Node {
         auto& health = motor_health_[index];
         std::array<uint8_t, 21> data{};
         uint8_t packet_error = 0;
-        const int result = packet_handler_->readTxRx(port_handler_, id, telemetry ? 126 : 64,
-                                                      telemetry ? 21 : 7, data.data(), &packet_error);
+        const int result = packet_handler_->readTxRx(port_handler_, id, telemetry ? 126 : 64, telemetry ? 21 : 7,
+                                                     data.data(), &packet_error);
         health.last_comm_result = result;
         health.last_packet_error = packet_error;
         (telemetry ? health.telemetry_error : health.control_error) = result != COMM_SUCCESS || packet_error != 0;
         if (result != COMM_SUCCESS || packet_error != 0) {
             ++health.failures;
-            RCLCPP_WARN(this->get_logger(), "Dynamixel %d diagnostic read failed: %s, packet error %u",
-                        id, packet_handler_->getTxRxResult(result), packet_error);
+            RCLCPP_WARN(this->get_logger(), "Dynamixel %d diagnostic read failed: %s, packet error %u", id,
+                        packet_handler_->getTxRxResult(result), packet_error);
         } else if (telemetry) {
             const auto decoded = decodeMotorTelemetry(data);
             health.load_percent = decoded.load_percent;
@@ -224,8 +223,8 @@ class OdometryNode : public rclcpp::Node {
         for (size_t i = 0; i < motor_health_.size(); ++i) {
             const auto& motor = motor_health_[i];
             diagnostic_msgs::msg::DiagnosticStatus status;
-            const std::string robot = this->get_namespace() == std::string("/") ?
-                                      "robot" : std::string(this->get_namespace()).substr(1);
+            const std::string robot =
+                this->get_namespace() == std::string("/") ? "robot" : std::string(this->get_namespace()).substr(1);
             status.name = robot + "/motors/" + (i == 0 ? "left" : "right");
             status.hardware_id = robot + "/dynamixel/" + std::to_string(i == 0 ? DXL_ID_LEFT : DXL_ID_RIGHT);
             auto add = [&status](const std::string& key, const std::string& value) {
@@ -235,10 +234,10 @@ class OdometryNode : public rclcpp::Node {
                 status.values.push_back(entry);
             };
             const auto now = std::chrono::steady_clock::now();
-            const double control_age = motor.control_valid ?
-                std::chrono::duration<double>(now - motor.control_time).count() : -1;
-            const double telemetry_age = motor.telemetry_valid ?
-                std::chrono::duration<double>(now - motor.telemetry_time).count() : -1;
+            const double control_age =
+                motor.control_valid ? std::chrono::duration<double>(now - motor.control_time).count() : -1;
+            const double telemetry_age =
+                motor.telemetry_valid ? std::chrono::duration<double>(now - motor.telemetry_time).count() : -1;
             if (motor.control_error || motor.telemetry_error || motor.hardware_error) {
                 status.level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
                 status.message = "Motor communication or hardware error";
@@ -250,8 +249,7 @@ class OdometryNode : public rclcpp::Node {
                 status.message = "Motor telemetry stale";
             } else if (!motor.torque_enabled ||
                        (motor_temperature_warn_c_ >= 0 && motor.temperature_c >= motor_temperature_warn_c_) ||
-                       (motor_load_warn_percent_ >= 0 &&
-                        std::abs(motor.load_percent) >= motor_load_warn_percent_)) {
+                       (motor_load_warn_percent_ >= 0 && std::abs(motor.load_percent) >= motor_load_warn_percent_)) {
                 status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
                 status.message = "Motor torque disabled or warning threshold exceeded";
             } else {
@@ -550,7 +548,7 @@ class OdometryNode : public rclcpp::Node {
     double motor_load_warn_percent_ = -1;
     std::string frame_prefix_;
 
-    std::string prefixedFrame(const std::string &frame) const {
+    std::string prefixedFrame(const std::string& frame) const {
         if (frame_prefix_.empty() || frame.rfind(frame_prefix_, 0) == 0) {
             return frame;
         }

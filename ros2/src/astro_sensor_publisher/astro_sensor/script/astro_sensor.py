@@ -1,8 +1,9 @@
+from signal import SIGINT, signal
+
 import rclpy
+from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import Imu, NavSatFix
-from signal import signal, SIGINT
-from nav_msgs.msg import Odometry
 
 
 class SensorSynchronization(Node):

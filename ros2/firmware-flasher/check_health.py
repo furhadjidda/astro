@@ -28,9 +28,7 @@ def main() -> int:
         if message.data == expected:
             matched = True
 
-    subscription = node.create_subscription(
-        String, topic, received, 10
-    )
+    subscription = node.create_subscription(String, topic, received, 10)
     deadline = time.monotonic() + 180
     try:
         while not matched and time.monotonic() < deadline:
@@ -39,7 +37,8 @@ def main() -> int:
             )
         if not matched:
             print(
-                f"Timed out waiting for firmware build ID {expected} on {topic}", file=sys.stderr
+                f"Timed out waiting for firmware build ID {expected} on {topic}",
+                file=sys.stderr,
             )
             return 1
         return 0

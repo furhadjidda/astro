@@ -16,9 +16,11 @@
  */
 
 #include "encoder.hpp"
+
+#include <cstdint>
+
 #include "hardware/gpio.h"
 #include "pico/stdlib.h"
-#include <cstdint>
 
 // Static member definition
 Encoder *Encoder::pointerToClass[static_cast<int>(MotorId::MaxMotorValue)] = {nullptr, nullptr};

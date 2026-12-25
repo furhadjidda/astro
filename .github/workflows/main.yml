@@ -43,4 +43,3 @@ jobs:
       - name: Build
         working-directory: firmware/pico
         run: cmake --build build_pico2_w
-

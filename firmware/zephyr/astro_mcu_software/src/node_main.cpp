@@ -15,10 +15,10 @@
  *   along with astro.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <errno.h>
 #include <diagnostic_msgs/msg/diagnostic_array.h>
 #include <diagnostic_msgs/msg/diagnostic_status.h>
 #include <diagnostic_msgs/msg/key_value.h>
+#include <errno.h>
 #include <microros_transports.h>
 #include <rcl/rcl.h>
 #include <rclc/executor.h>
@@ -121,17 +121,24 @@ static void publish_sensor_health(const char* device_name, SensorHealth& health,
     char name[sizeof(ASTRO_ROBOT_NAMESPACE) + 32];
     char hardware_id[sizeof(ASTRO_ROBOT_NAMESPACE) + 16];
     char message[48];
-    char keys[][32] = {"device_ready", "publish_attempts_total", "publish_failures_total",
-                       "publish_failures_window", "last_publish_error_code", "read_failures_total",
-                       "last_read_error", "satellites_tracked", "hdop"};
+    char keys[][32] = {"device_ready",
+                       "publish_attempts_total",
+                       "publish_failures_total",
+                       "publish_failures_window",
+                       "last_publish_error_code",
+                       "read_failures_total",
+                       "last_read_error",
+                       "satellites_tracked",
+                       "hdop"};
     char values[9][24] = {};
     diagnostic_msgs__msg__KeyValue entries[9] = {};
     snprintf(name, sizeof(name), "%s/%s/firmware", ASTRO_ROBOT_NAMESPACE, device_name);
     snprintf(hardware_id, sizeof(hardware_id), "%s/%s", ASTRO_ROBOT_NAMESPACE, device_name);
     const uint32_t publish_failures = health.publish_failures - health.reported_publish_failures;
     const uint32_t read_failures = health.read_failures - health.reported_read_failures;
-    snprintf(message, sizeof(message), "%s", !ready ? "Device not ready" :
-             (publish_failures || read_failures ? "Sensor or publish failures" : "Healthy"));
+    snprintf(
+        message, sizeof(message), "%s",
+        !ready ? "Device not ready" : (publish_failures || read_failures ? "Sensor or publish failures" : "Healthy"));
     snprintf(values[0], sizeof(values[0]), "%s", ready ? "true" : "false");
     snprintf(values[1], sizeof(values[1]), "%lu", static_cast<unsigned long>(health.publish_attempts));
     snprintf(values[2], sizeof(values[2]), "%lu", static_cast<unsigned long>(health.publish_failures));
@@ -199,20 +206,20 @@ static void publish_firmware_identity(rcl_timer_t* timer, int64_t last_call_time
                               iim42652_state.dev && device_is_ready(iim42652_state.dev), -1, -1);
 #endif
 #if DT_NODE_HAS_STATUS(DT_NODELABEL(bno055), okay)
-        publish_sensor_health("bno055", bno055_state.health,
-                              bno055_state.dev && device_is_ready(bno055_state.dev), -1, -1);
+        publish_sensor_health("bno055", bno055_state.health, bno055_state.dev && device_is_ready(bno055_state.dev), -1,
+                              -1);
 #endif
 #if DT_NODE_HAS_STATUS(DT_ALIAS(gnss), okay)
-        publish_sensor_health("mtk3333", mtk3333_state.health, device_is_ready(mtk3333_gnss),
-                              atomic_get(&mtk3333_state.satellites_valid) ?
-                                  atomic_get(&mtk3333_state.satellites_tracked) : -1,
-                              atomic_get(&mtk3333_state.hdop_milli));
+        publish_sensor_health(
+            "mtk3333", mtk3333_state.health, device_is_ready(mtk3333_gnss),
+            atomic_get(&mtk3333_state.satellites_valid) ? atomic_get(&mtk3333_state.satellites_tracked) : -1,
+            atomic_get(&mtk3333_state.hdop_milli));
 #endif
 #if DT_NODE_HAS_STATUS(DT_ALIAS(ubloxgnss), okay)
-        publish_sensor_health("ublox", ublox_state.health, device_is_ready(ublox_gnss),
-                              atomic_get(&ublox_state.satellites_valid) ?
-                                  atomic_get(&ublox_state.satellites_tracked) : -1,
-                              atomic_get(&ublox_state.hdop_milli));
+        publish_sensor_health(
+            "ublox", ublox_state.health, device_is_ready(ublox_gnss),
+            atomic_get(&ublox_state.satellites_valid) ? atomic_get(&ublox_state.satellites_tracked) : -1,
+            atomic_get(&ublox_state.hdop_milli));
 #endif
     }
 }

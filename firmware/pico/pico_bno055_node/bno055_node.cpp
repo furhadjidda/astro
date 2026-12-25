@@ -1,12 +1,3 @@
-#include "bno055.hpp"
-#include "hardware/i2c.h"
-#include "pico/cyw43_arch.h"
-#include "pico/stdlib.h"
-#include "pico_uart_transports.h"
-#include "rcl/time.h"
-#include "rcutils/time.h"
-#include <cstdio>
-#include <cstring>
 #include <math.h>
 #include <rcl/rcl.h>
 #include <rclc/executor.h>
@@ -14,6 +5,17 @@
 #include <rmw_microros/rmw_microros.h>
 #include <sensor_msgs/msg/imu.h>
 #include <std_msgs/msg/string.h>
+
+#include <cstdio>
+#include <cstring>
+
+#include "bno055.hpp"
+#include "hardware/i2c.h"
+#include "pico/cyw43_arch.h"
+#include "pico/stdlib.h"
+#include "pico_uart_transports.h"
+#include "rcl/time.h"
+#include "rcutils/time.h"
 // Structure for quaternion
 struct Quaternion {
     float x;
@@ -27,7 +29,7 @@ float previous_pitch = 0.0;
 float previous_roll = 0.0;
 // Micro-ROS Configuration
 #define LED_PIN 25
-#define PUBLISH_RATE_HZ 5 // Publishing frequency
+#define PUBLISH_RATE_HZ 5  // Publishing frequency
 
 bno055_sensor::Bno055 imu;
 

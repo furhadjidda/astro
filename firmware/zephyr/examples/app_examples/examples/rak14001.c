@@ -41,9 +41,9 @@ int main(void) {
         /* Red */
         LOG_INF("Turning LED ON (all channels)");
         ret = led_set_color(led_dev, 0, 3, rgb_colors2);
-        k_sleep(K_MSEC(500));        
+        k_sleep(K_MSEC(500));
         ret = led_set_color(led_dev, 0, 3, rgb_colors3);
-        k_sleep(K_MSEC(500));        
+        k_sleep(K_MSEC(500));
         ret = led_set_color(led_dev, 0, 3, rgb_colors1);
         if (ret) {
             LOG_ERR("Failed to set color: %d", ret);

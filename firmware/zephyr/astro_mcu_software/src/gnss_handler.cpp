@@ -81,9 +81,9 @@ static void fill_nav_sat_fix(GnssState& state, const struct device* dev, const s
         sensor_msgs__msg__NavSatStatus__SERVICE_GPS | sensor_msgs__msg__NavSatStatus__SERVICE_GLONASS;
 
     double hdop = data->info.hdop / 1e3;
-    atomic_set(&state.hdop_milli,
-               data->info.fix_status != GNSS_FIX_STATUS_NO_FIX && data->info.hdop <= INT32_MAX ?
-                   static_cast<atomic_val_t>(data->info.hdop) : 0);
+    atomic_set(&state.hdop_milli, data->info.fix_status != GNSS_FIX_STATUS_NO_FIX && data->info.hdop <= INT32_MAX
+                                      ? static_cast<atomic_val_t>(data->info.hdop)
+                                      : 0);
     double variance = (hdop * 5.0) * (hdop * 5.0);
     memset(state.msg.position_covariance, 0, sizeof(state.msg.position_covariance));
     state.msg.position_covariance[0] = variance;

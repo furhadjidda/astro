@@ -2,10 +2,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "../astro_custom_modules/drivers/sensors/iim42652/tdk/iim42652/iim42652_conversion.h"
+
 #include <assert.h>
 #include <math.h>
-
-#include "../astro_custom_modules/drivers/sensors/iim42652/tdk/iim42652/iim42652_conversion.h"
 
 int main(void) {
     assert(fabsf(iim42652_gyro_raw_to_rad_s(1640, 0) - 1.745329f) < 0.00001f);

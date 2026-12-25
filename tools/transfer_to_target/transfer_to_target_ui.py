@@ -1,24 +1,26 @@
+import json
 import os
 import sys
-import json
 from pathlib import Path
+
 import paramiko
 from paramiko import SSHClient
-from scp import SCPClient
+from PyQt5.QtGui import (
+    QIcon,  # Add this import at the top
+    QPixmap,  # Add at the top if not already imported
+)
 from PyQt5.QtWidgets import (
     QApplication,
-    QWidget,
-    QVBoxLayout,
-    QPushButton,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QLineEdit,
-    QInputDialog,
     QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QIcon  # Add this import at the top
-from PyQt5.QtGui import QPixmap  # Add at the top if not already imported
+from scp import SCPClient
 
 SETTINGS_FILE = "scp_transfer_settings.json"
 ROBOT_IMAGE = (

@@ -22,8 +22,7 @@
 #include <sys/types.h>
 
 class Motor {
-
-  public:
+   public:
     void SetMotorPins(uint8_t aPwm, uint8_t aPinA, uint8_t aPinB) {
         mPwm = aPwm;
         mPinA = aPinA;
@@ -36,7 +35,7 @@ class Motor {
 
     uint8_t GetPinBValue() { return mPinB; }
 
-  private:
+   private:
     uint8_t mPwm;
     uint8_t mPinA;
     uint8_t mPinB;

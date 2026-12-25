@@ -5,7 +5,6 @@ extern "C" {
 #endif
 #include <stdint.h>
 #include <stdio.h>
-
 #include <uxr/client/profile/transport/custom/custom_transport.h>
 
 bool pico_serial_transport_open(struct uxrCustomTransport *transport);
@@ -18,4 +17,4 @@ size_t pico_serial_transport_read(struct uxrCustomTransport *transport, uint8_t 
 }
 #endif
 
-#endif // MICRO_ROS_PICOSDK
+#endif  // MICRO_ROS_PICOSDK

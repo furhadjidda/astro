@@ -13,7 +13,6 @@ extern "C" {
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
 #include <uxr/client/transport.h>
 
 /**
@@ -44,8 +43,7 @@ bool zephyr_transport_close(struct uxrCustomTransport *transport);
  * @param err Optional error output (unused for CDC ACM).
  * @return Number of bytes written.
  */
-size_t zephyr_transport_write(struct uxrCustomTransport *transport,
-                              const uint8_t *buf, size_t len, uint8_t *err);
+size_t zephyr_transport_write(struct uxrCustomTransport *transport, const uint8_t *buf, size_t len, uint8_t *err);
 
 /**
  * @brief Read data from the transport.
@@ -57,8 +55,7 @@ size_t zephyr_transport_write(struct uxrCustomTransport *transport,
  * @param err Optional error output (unused for CDC ACM).
  * @return Number of bytes read.
  */
-size_t zephyr_transport_read(struct uxrCustomTransport *transport, uint8_t *buf,
-                             size_t len, int timeout, uint8_t *err);
+size_t zephyr_transport_read(struct uxrCustomTransport *transport, uint8_t *buf, size_t len, int timeout, uint8_t *err);
 
 #ifdef __cplusplus
 }

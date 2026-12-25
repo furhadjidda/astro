@@ -16,16 +16,22 @@
  */
 
 #include "odometry.hpp"
-#include "common.hpp"
-#include <chrono>
+
 #include <geometry_msgs/msg/transform_stamped.h>
 #include <micro_ros_utilities/string_utilities.h>
 #include <micro_ros_utilities/type_utilities.h>
 #include <tf2_msgs/msg/tf_message.h>
 
+#include <chrono>
+
+#include "common.hpp"
+
 const int timeout_ms = 1000;
 
-template <typename type> type sign(type value) { return type((value > 0) - (value < 0)); }
+template <typename type>
+type sign(type value) {
+    return type((value > 0) - (value < 0));
+}
 
 void Odometry::Init(motor_control *aMotorControl) { mMotorControl = aMotorControl; }
 

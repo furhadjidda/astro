@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-import os
-import sys
 import glob
+import os
 import shutil
+import sys
 import time
+import tkinter as tk
+from tkinter import messagebox, ttk
+
 import rclpy
 from std_srvs.srv import Trigger
-import tkinter as tk
-from tkinter import ttk, messagebox
 
 
 def find_uf2_files(folder):

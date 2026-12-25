@@ -53,11 +53,8 @@ static int read_register(const struct device* dev, uint8_t reg_addr, uint8_t* re
     return 0;
 }
 
-static bool iim42652_is_suspect_read(const uint8_t raw[14])
-{
-    return raw[8] == 0xFF && raw[9] == 0xFF &&
-           raw[10] == 0xFF && raw[11] == 0xFF &&
-           raw[12] == 0xFF && raw[13] == 0xFF;
+static bool iim42652_is_suspect_read(const uint8_t raw[14]) {
+    return raw[8] == 0xFF && raw[9] == 0xFF && raw[10] == 0xFF && raw[11] == 0xFF && raw[12] == 0xFF && raw[13] == 0xFF;
 }
 
 static int get_device_id(const struct device* dev, uint8_t* device_id) {

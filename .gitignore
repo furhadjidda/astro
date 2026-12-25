@@ -136,3 +136,5 @@ __pycache__/
 tools/scp_transfer_settings.json
 tools/astro_web/profiles.json
 local.conf
+
+**/agents/**

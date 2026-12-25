@@ -32,21 +32,30 @@ class Stream:
         self.samples.append(self.last)
         if isinstance(msg, Imu):
             vectors = (msg.linear_acceleration, msg.angular_velocity)
-            if not all(math.isfinite(v) for vector in vectors
-                       for v in (vector.x, vector.y, vector.z)):
+            if not all(
+                math.isfinite(v)
+                for vector in vectors
+                for v in (vector.x, vector.y, vector.z)
+            ):
                 self.invalid += 1
             else:
                 a, g = vectors
                 self.acceleration_magnitude = math.hypot(a.x, a.y, a.z)
                 self.angular_speed = math.hypot(g.x, g.y, g.z)
-                if self.stationary_spike_limit >= 0 and abs(self.acceleration_magnitude - 9.81) > self.stationary_spike_limit:
+                if (
+                    self.stationary_spike_limit >= 0
+                    and abs(self.acceleration_magnitude - 9.81)
+                    > self.stationary_spike_limit
+                ):
                     self.spikes += 1
         else:
             self.last_fix = msg.status.status
             self.covariance_type = msg.position_covariance_type
             if msg.status.status != NavSatStatus.STATUS_NO_FIX and (
-                not math.isfinite(msg.latitude) or not -90 <= msg.latitude <= 90
-                or not math.isfinite(msg.longitude) or not -180 <= msg.longitude <= 180
+                not math.isfinite(msg.latitude)
+                or not -90 <= msg.latitude <= 90
+                or not math.isfinite(msg.longitude)
+                or not -180 <= msg.longitude <= 180
             ):
                 self.invalid += 1
 
@@ -59,13 +68,17 @@ class Stream:
         rate = len(self.samples) / elapsed if elapsed > 0 else 0.0
         stat.add("rate_hz", f"{rate:.2f}" if elapsed > 0 else "unavailable")
         stat.add("expected_rate_hz", str(self.expected_rate))
-        stat.add("last_sample_age_s", f"{age:.2f}" if age is not None else "unavailable")
+        stat.add(
+            "last_sample_age_s", f"{age:.2f}" if age is not None else "unavailable"
+        )
         stat.add("invalid_samples_window", str(self.invalid))
         if self.last_fix is not None:
             stat.add("fix_status", str(self.last_fix))
             stat.add("position_covariance_type", str(self.covariance_type))
         if self.acceleration_magnitude is not None:
-            stat.add("acceleration_magnitude_m_s2", f"{self.acceleration_magnitude:.3f}")
+            stat.add(
+                "acceleration_magnitude_m_s2", f"{self.acceleration_magnitude:.3f}"
+            )
             stat.add("angular_speed_rad_s", f"{self.angular_speed:.3f}")
         if self.stationary_spike_limit >= 0:
             stat.add("stationary_spikes_window", str(self.spikes))
@@ -102,7 +115,9 @@ class Diagnostics(Node):
         self.disk_warn = self.declare_parameter("disk_warn_percent", -1.0).value
         for value in (self.cpu_warn, self.temp_warn, self.memory_warn, self.disk_warn):
             if not math.isfinite(value) or (value < 0 and value != -1):
-                raise ValueError("Warning thresholds must be non-negative or -1 to disable")
+                raise ValueError(
+                    "Warning thresholds must be non-negative or -1 to disable"
+                )
         self.cpu_previous = None
         self.declare_parameter("diagnostic_updater.use_fqn", True)
         self.updater = Updater(self)
@@ -121,35 +136,60 @@ class Diagnostics(Node):
         watch_motors = self.declare_parameter("watch_motors", True).value
         watch_streams = self.declare_parameter("watch_streams", True).value
         if watch_firmware:
-            self.firmware_diagnostics_publisher = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
-            self.stream_subscriptions.append(self.create_subscription(
-                DiagnosticArray, "astro/firmware_diagnostics",
-                self.firmware_diagnostics_publisher.publish, qos_profile_sensor_data
-            ))
+            self.firmware_diagnostics_publisher = self.create_publisher(
+                DiagnosticArray, "/diagnostics", 10
+            )
+            self.stream_subscriptions.append(
+                self.create_subscription(
+                    DiagnosticArray,
+                    "astro/firmware_diagnostics",
+                    self.firmware_diagnostics_publisher.publish,
+                    qos_profile_sensor_data,
+                )
+            )
         for name, msg_type, rate, timeout, enabled in (
             ("iim42652_imu_raw", Imu, 50.0, 3.0, True),
             ("bno055_imu_raw", Imu, 5.0, 3.0, False),
             ("ublox_gnss_raw", NavSatFix, 1.0, 5.0, True),
             ("mtk3333_gnss_raw", NavSatFix, 1.0, 5.0, False),
         ):
-            stream_enabled = self.declare_parameter(f"streams.{name}.enabled", enabled).value
+            stream_enabled = self.declare_parameter(
+                f"streams.{name}.enabled", enabled
+            ).value
             if not stream_enabled or not watch_streams:
                 continue
-            rate = self.declare_parameter(f"streams.{name}.expected_rate_hz", rate).value
+            rate = self.declare_parameter(
+                f"streams.{name}.expected_rate_hz", rate
+            ).value
             timeout = self.declare_parameter(f"streams.{name}.timeout_s", timeout).value
-            if not math.isfinite(rate) or rate <= 0 or not math.isfinite(timeout) or timeout <= 0:
+            if (
+                not math.isfinite(rate)
+                or rate <= 0
+                or not math.isfinite(timeout)
+                or timeout <= 0
+            ):
                 raise ValueError(f"Invalid rate or timeout for {name}")
             spike_limit = -1.0
             if name == "iim42652_imu_raw":
-                spike_limit = self.declare_parameter("streams.iim42652_imu_raw.stationary_spike_limit_m_s2", -1.0).value
-                if not math.isfinite(spike_limit) or (spike_limit < 0 and spike_limit != -1):
-                    raise ValueError("Stationary spike limit must be non-negative or -1")
+                spike_limit = self.declare_parameter(
+                    "streams.iim42652_imu_raw.stationary_spike_limit_m_s2", -1.0
+                ).value
+                if not math.isfinite(spike_limit) or (
+                    spike_limit < 0 and spike_limit != -1
+                ):
+                    raise ValueError(
+                        "Stationary spike limit must be non-negative or -1"
+                    )
             stream = Stream(timeout, rate, spike_limit)
             self.streams.append(stream)
             self.stream_subscriptions.append(
-                self.create_subscription(msg_type, name, stream.receive, qos_profile_sensor_data)
+                self.create_subscription(
+                    msg_type, name, stream.receive, qos_profile_sensor_data
+                )
             )
-            self.updater.add(f"streams/{name}", partial(self.check_stream, stream, name))
+            self.updater.add(
+                f"streams/{name}", partial(self.check_stream, stream, name)
+            )
             if watch_firmware:
                 device = name.split("_")[0]
                 self.expected_statuses[f"{self.robot_id}/{device}/firmware"] = None
@@ -157,9 +197,14 @@ class Diagnostics(Node):
             for side in ("left", "right"):
                 self.expected_statuses[f"{self.robot_id}/motors/{side}"] = None
         if self.expected_statuses:
-            self.stream_subscriptions.append(self.create_subscription(
-                DiagnosticArray, "/diagnostics", self.receive_diagnostics, qos_profile_sensor_data
-            ))
+            self.stream_subscriptions.append(
+                self.create_subscription(
+                    DiagnosticArray,
+                    "/diagnostics",
+                    self.receive_diagnostics,
+                    qos_profile_sensor_data,
+                )
+            )
             for name in self.expected_statuses:
                 self.updater.add(f"watchdog/{name}", partial(self.check_watchdog, name))
 
@@ -173,7 +218,9 @@ class Diagnostics(Node):
         last = self.expected_statuses[name]
         age = time.monotonic() - (last if last is not None else self.watchdog_started)
         stat.add("source_status", name)
-        stat.add("last_status_age_s", f"{age:.2f}" if last is not None else "unavailable")
+        stat.add(
+            "last_status_age_s", f"{age:.2f}" if last is not None else "unavailable"
+        )
         if age > self.watchdog_timeout:
             stat.summary(DiagnosticStatus.ERROR, "Diagnostic source missing")
         elif last is None:
@@ -209,9 +256,9 @@ class Diagnostics(Node):
             with open(self.temperature_path, encoding="ascii") as source:
                 temperature = int(source.read().strip()) / 1000.0
             stat.add("temperature_c", f"{temperature:.1f}")
-            if (self.cpu_warn >= 0 and usage is not None and usage >= self.cpu_warn) or (
-                self.temp_warn >= 0 and temperature >= self.temp_warn
-            ):
+            if (
+                self.cpu_warn >= 0 and usage is not None and usage >= self.cpu_warn
+            ) or (self.temp_warn >= 0 and temperature >= self.temp_warn):
                 stat.summary(DiagnosticStatus.WARN, "CPU warning threshold exceeded")
             else:
                 stat.summary(DiagnosticStatus.OK, "CPU measurements available")
@@ -222,7 +269,11 @@ class Diagnostics(Node):
     def memory(self, stat):
         try:
             with open("/proc/meminfo", encoding="ascii") as source:
-                entries = {line.split(":")[0]: line.split()[1] for line in source if ":" in line}
+                entries = {
+                    line.split(":")[0]: line.split()[1]
+                    for line in source
+                    if ":" in line
+                }
             total = int(entries["MemTotal"])
             available = int(entries["MemAvailable"])
             if total <= 0:
@@ -233,12 +284,17 @@ class Diagnostics(Node):
             stat.add("swap_total_mib", f"{int(entries['SwapTotal']) / 1024:.1f}")
             stat.add("swap_free_mib", f"{int(entries['SwapFree']) / 1024:.1f}")
             stat.summary(
-                DiagnosticStatus.WARN if self.memory_warn >= 0 and used >= self.memory_warn
-                else DiagnosticStatus.OK, "Memory warning threshold exceeded"
-                if self.memory_warn >= 0 and used >= self.memory_warn else "Memory measurements available"
+                DiagnosticStatus.WARN
+                if self.memory_warn >= 0 and used >= self.memory_warn
+                else DiagnosticStatus.OK,
+                "Memory warning threshold exceeded"
+                if self.memory_warn >= 0 and used >= self.memory_warn
+                else "Memory measurements available",
             )
         except (OSError, ValueError, KeyError, IndexError) as exc:
-            stat.summary(DiagnosticStatus.WARN, f"Memory measurement unavailable: {exc}")
+            stat.summary(
+                DiagnosticStatus.WARN, f"Memory measurement unavailable: {exc}"
+            )
         return stat
 
     def disk(self, stat):
@@ -249,9 +305,12 @@ class Diagnostics(Node):
             stat.add("used_percent", f"{used:.1f}")
             stat.add("available_gib", f"{usage.free / 1024**3:.2f}")
             stat.summary(
-                DiagnosticStatus.WARN if self.disk_warn >= 0 and used >= self.disk_warn
-                else DiagnosticStatus.OK, "Disk warning threshold exceeded"
-                if self.disk_warn >= 0 and used >= self.disk_warn else "Disk measurements available"
+                DiagnosticStatus.WARN
+                if self.disk_warn >= 0 and used >= self.disk_warn
+                else DiagnosticStatus.OK,
+                "Disk warning threshold exceeded"
+                if self.disk_warn >= 0 and used >= self.disk_warn
+                else "Disk measurements available",
             )
         except (OSError, ZeroDivisionError) as exc:
             stat.summary(DiagnosticStatus.WARN, f"Disk measurement unavailable: {exc}")

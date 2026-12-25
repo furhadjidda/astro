@@ -29,11 +29,27 @@ def main() -> None:
     try:
         deadline = time.monotonic() + 6
         while version is None and time.monotonic() < deadline:
-            rclpy.spin_once(node, timeout_sec=min(1.0, max(0.0, deadline - time.monotonic())))
+            rclpy.spin_once(
+                node, timeout_sec=min(1.0, max(0.0, deadline - time.monotonic()))
+            )
         if version is None:
-            print(json.dumps({"version": None, "detail": f"No firmware version received on {topic}"}))
+            print(
+                json.dumps(
+                    {
+                        "version": None,
+                        "detail": f"No firmware version received on {topic}",
+                    }
+                )
+            )
         elif node.count_publishers(topic) > 1:
-            print(json.dumps({"version": None, "detail": f"Multiple firmware publishers on {topic}"}))
+            print(
+                json.dumps(
+                    {
+                        "version": None,
+                        "detail": f"Multiple firmware publishers on {topic}",
+                    }
+                )
+            )
         else:
             print(json.dumps({"version": version, "detail": None}))
     finally:

@@ -64,7 +64,8 @@ pre-commit install
 ```
 
 The hooks check whitespace, YAML, merge markers and added file sizes; Ruff
-checks and formats Python, and clang-format formats C/C++. The firmware flasher
-tests run when a file under `ros2/firmware-flasher/` or
+checks Python and organizes imports, Ruff formats Python, and clang-format
+formats C/C++. The firmware flasher tests run when a file under
+`ros2/firmware-flasher/` or
 `ros2/tests/test_firmware_flasher.py` is staged. Run all checks across the
 repository with `pre-commit run --all-files`.

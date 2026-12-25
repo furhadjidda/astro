@@ -18,8 +18,8 @@ Usage:
 
 import argparse
 import errno
-import socket
 import signal
+import socket
 import subprocess
 import threading
 import time

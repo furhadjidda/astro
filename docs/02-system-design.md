@@ -147,4 +147,3 @@ messages.
 
 Continue with [Pi Deployment Troubleshooting](../ros2/docs/TROUBLESHOOTING.md)
 or go to [Part 3: Working with Nodes](03-node-reference.md).
-

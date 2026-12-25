@@ -11,10 +11,10 @@ inside real tab blocks. Handles:
 To add a new ROS tab, add it to ROS_TAB_CONFIG below.
 """
 
-import subprocess
 import os
-import sys
 import re
+import subprocess
+import sys
 
 # ─── CONFIG ───────────────────────────────────────────────────────────────────
 LAYOUT_FILE = os.path.expanduser("~/.config/zellij/layouts/project_astro.kdl")

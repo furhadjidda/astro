@@ -126,7 +126,7 @@ void NodeCallbacks::bno055ImuTimerCallback(rcl_timer_t* timer, int64_t last_call
 
     char buffer[64];
     ctx_.oled_layout->display_imu(OLEDLayout::View::BNO055, ctx_.bno055->msg.orientation.x,
-                                 ctx_.bno055->msg.orientation.y, ctx_.bno055->msg.orientation.z);
+                                  ctx_.bno055->msg.orientation.y, ctx_.bno055->msg.orientation.z);
     memset(buffer, 0, sizeof(buffer));
     snprintf(buffer, sizeof(buffer), "bno055 X=%.3f Y=%.3f Z=%.3f", ctx_.bno055->msg.orientation.x,
              ctx_.bno055->msg.orientation.y, ctx_.bno055->msg.orientation.z);
@@ -171,7 +171,7 @@ void NodeCallbacks::gnssPublishTimerCallback(rcl_timer_t* timer, int64_t last_ca
             }
             if (ctx_.oled_layout != nullptr) {
                 ctx_.oled_layout->display_gps(OLEDLayout::View::MTK3333, snapshot.latitude, snapshot.longitude,
-                                             snapshot.altitude, (int)atomic_get(&ctx_.mtk3333->satellites_tracked));
+                                              snapshot.altitude, (int)atomic_get(&ctx_.mtk3333->satellites_tracked));
             }
             if (ctx_.storage != nullptr) {
                 char buffer[128] = {0};
@@ -205,7 +205,7 @@ void NodeCallbacks::gnssPublishTimerCallback(rcl_timer_t* timer, int64_t last_ca
             }
             if (ctx_.oled_layout != nullptr) {
                 ctx_.oled_layout->display_gps(OLEDLayout::View::UBLOX, snapshot.latitude, snapshot.longitude,
-                                             snapshot.altitude, (int)atomic_get(&ctx_.ublox->satellites_tracked));
+                                              snapshot.altitude, (int)atomic_get(&ctx_.ublox->satellites_tracked));
             }
             if (ctx_.storage != nullptr) {
                 char buffer[128] = {0};
@@ -312,8 +312,8 @@ void NodeCallbacks::iim42652TimerCallback(rcl_timer_t* timer, int64_t last_call_
             ctx_.iim42652->msg.linear_acceleration.y, ctx_.iim42652->msg.linear_acceleration.z);
     if (ctx_.oled_layout != nullptr) {
         ctx_.oled_layout->display_imu(OLEDLayout::View::IIM42652, ctx_.iim42652->msg.linear_acceleration.x,
-                                     ctx_.iim42652->msg.linear_acceleration.y,
-                                     ctx_.iim42652->msg.linear_acceleration.z);
+                                      ctx_.iim42652->msg.linear_acceleration.y,
+                                      ctx_.iim42652->msg.linear_acceleration.z);
     }
     char buffer[64];
     memset(buffer, 0, sizeof(buffer));

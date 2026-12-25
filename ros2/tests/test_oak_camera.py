@@ -1,8 +1,8 @@
 """Unit tests for OAK-D Lite launch configuration."""
 
 import importlib.util
-from pathlib import Path
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import yaml
@@ -10,7 +10,6 @@ from launch import LaunchContext, LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
 from launch_ros.substitutions import FindPackageShare
-
 
 ROS2 = Path(__file__).resolve().parents[1]
 CAMERA = ROS2 / "src/astro_oak_d_lite"
@@ -59,10 +58,15 @@ class OakCameraTest(unittest.TestCase):
         installed driver or a running camera.
         """
         launch = load_launch(CAMERA / "launch/rgb_stereo_smoke.launch.py")
-        with patch.object(launch, "get_package_share_directory", side_effect=package_share):
+        with patch.object(
+            launch, "get_package_share_directory", side_effect=package_share
+        ):
             description = launch.generate_launch_description()
-        include = next(action for action in description.entities
-                       if isinstance(action, IncludeLaunchDescription))
+        include = next(
+            action
+            for action in description.entities
+            if isinstance(action, IncludeLaunchDescription)
+        )
         # Cover default RGBD, explicit RGB/RGBD, and a custom YAML path.
         for settings, filename in (
             ({}, "rgbd_smoke.yaml"),
@@ -76,19 +80,31 @@ class OakCameraTest(unittest.TestCase):
                 context.launch_configurations.update(settings)
                 declare_arguments(description, context)
                 # Resolve substitutions before arguments are passed to the driver.
-                arguments = {key: perform_substitutions(context, normalize_to_list_of_substitutions(value))
-                             for key, value in include.launch_arguments}
-                expected = filename if filename.startswith("/") else str(CAMERA / "config" / filename)
+                arguments = {
+                    key: perform_substitutions(
+                        context, normalize_to_list_of_substitutions(value)
+                    )
+                    for key, value in include.launch_arguments
+                }
+                expected = (
+                    filename
+                    if filename.startswith("/")
+                    else str(CAMERA / "config" / filename)
+                )
                 self.assertEqual(arguments["params_file"], expected)
                 self.assertEqual(arguments["use_rviz"], "False")
                 self.assertEqual(arguments["pointcloud.enable"], "false")
                 if filename != "/custom.yaml":
                     # Inspect the selected YAML too; forwarding alone would not
                     # catch a profile containing the wrong pipeline settings.
-                    params = yaml.safe_load(Path(expected).read_text())["/**"]["ros__parameters"]
+                    params = yaml.safe_load(Path(expected).read_text())["/**"][
+                        "ros__parameters"
+                    ]
                     rgbd = context.launch_configurations["camera_mode"] == "rgbd"
-                    self.assertEqual(params["pipeline_gen"]["i_pipeline_type"].upper(),
-                                     "RGBD" if rgbd else "RGB")
+                    self.assertEqual(
+                        params["pipeline_gen"]["i_pipeline_type"].upper(),
+                        "RGBD" if rgbd else "RGB",
+                    )
                     self.assertEqual(params["pipeline_gen"]["i_enable_rgbd"], rgbd)
                     self.assertTrue(params["rgb"]["i_publish_topic"])
                     if rgbd:
@@ -99,9 +115,13 @@ class OakCameraTest(unittest.TestCase):
                         self.assertNotIn("stereo", params)
         source = include.launch_description_source
         # Verify the expected path without importing or executing the driver.
-        with patch.object(source, "_get_launch_description", return_value=LaunchDescription()):
+        with patch.object(
+            source, "_get_launch_description", return_value=LaunchDescription()
+        ):
             source.get_launch_description(LaunchContext())
-        self.assertEqual(source.location, "/unused/depthai_ros_driver_v3/launch/driver.launch.py")
+        self.assertEqual(
+            source.location, "/unused/depthai_ros_driver_v3/launch/driver.launch.py"
+        )
         context = LaunchContext()
         context.launch_configurations["camera_mode"] = "invalid"
         # Unsupported values must be rejected when launch arguments are declared.
@@ -116,16 +136,17 @@ class OakCameraTest(unittest.TestCase):
         selected profile, name, parent frame, and mount position.
         """
         launch = load_launch(BRINGUP)
-        with patch.object(launch, "get_package_share_directory", side_effect=package_share), \
-                patch("os.path.exists", return_value=True):
+        with patch.object(
+            launch, "get_package_share_directory", side_effect=package_share
+        ), patch("os.path.exists", return_value=True):
             description = launch.generate_launch_description()
         # The camera include is nested in the robot-namespace group.
         group = next(
-            action for action in description.entities
-            if isinstance(action, GroupAction)
+            action for action in description.entities if isinstance(action, GroupAction)
         )
         include = next(
-            action for action in group.get_sub_entities()
+            action
+            for action in group.get_sub_entities()
             if isinstance(action, IncludeLaunchDescription)
             and "camera_mode" in dict(action.launch_arguments)
         )
@@ -137,32 +158,47 @@ class OakCameraTest(unittest.TestCase):
                 FindPackageShare, "find", side_effect=package_share
             ) as find_package:
                 declare_arguments(description, disabled)
-            resolved_packages = [
-                call.args[0] for call in find_package.call_args_list
-            ]
+            resolved_packages = [call.args[0] for call in find_package.call_args_list]
             self.assertNotIn("astro_oak_d_lite", resolved_packages)
             self.assertFalse(include.condition.evaluate(disabled))
             # Use a fresh context per mode so launch settings cannot leak.
             for mode in ("rgb", "rgbd"):
                 context = LaunchContext()
-                context.launch_configurations.update({
-                    "enable_oak": "true", "oak_camera_mode": mode,
-                    "oak_name": "front_oak", "oak_cam_pos_x": "0.15",
-                    "robot_namespace": "robot1",
-                })
+                context.launch_configurations.update(
+                    {
+                        "enable_oak": "true",
+                        "oak_camera_mode": mode,
+                        "oak_name": "front_oak",
+                        "oak_cam_pos_x": "0.15",
+                        "robot_namespace": "robot1",
+                    }
+                )
                 declare_arguments(description, context)
                 self.assertTrue(include.condition.evaluate(context))
-                arguments = {key: perform_substitutions(context, normalize_to_list_of_substitutions(value))
-                             for key, value in include.launch_arguments}
+                arguments = {
+                    key: perform_substitutions(
+                        context, normalize_to_list_of_substitutions(value)
+                    )
+                    for key, value in include.launch_arguments
+                }
                 self.assertEqual(arguments["camera_mode"], mode)
                 self.assertEqual(arguments["name"], "front_oak")
                 self.assertEqual(arguments["parent_frame"], "robot1/base_link")
                 self.assertEqual(arguments["cam_pos_x"], "0.15")
-                self.assertEqual(arguments["params_file"], str(CAMERA / "config" / f"{mode}_smoke.yaml"))
+                self.assertEqual(
+                    arguments["params_file"],
+                    str(CAMERA / "config" / f"{mode}_smoke.yaml"),
+                )
                 context.launch_configurations["oak_params_file"] = "/custom.yaml"
-                self.assertEqual(perform_substitutions(
-                    context, normalize_to_list_of_substitutions(dict(include.launch_arguments)["params_file"])),
-                                 "/custom.yaml")
+                self.assertEqual(
+                    perform_substitutions(
+                        context,
+                        normalize_to_list_of_substitutions(
+                            dict(include.launch_arguments)["params_file"]
+                        ),
+                    ),
+                    "/custom.yaml",
+                )
 
 
 if __name__ == "__main__":

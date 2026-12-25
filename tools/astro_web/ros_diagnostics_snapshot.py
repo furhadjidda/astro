@@ -20,14 +20,22 @@ def main(stream=False):
             statuses[(status.name, status.hardware_id)] = {
                 "name": status.name,
                 "hardware_id": status.hardware_id,
-                "level": status.level[0] if isinstance(status.level, bytes) else status.level,
+                "level": status.level[0]
+                if isinstance(status.level, bytes)
+                else status.level,
                 "message": status.message,
-                "values": [{"key": item.key, "value": item.value} for item in status.values],
+                "values": [
+                    {"key": item.key, "value": item.value} for item in status.values
+                ],
             }
             if stream:
-                print(json.dumps(statuses[(status.name, status.hardware_id)]), flush=True)
+                print(
+                    json.dumps(statuses[(status.name, status.hardware_id)]), flush=True
+                )
 
-    node.create_subscription(DiagnosticArray, "/diagnostics", receive, qos_profile_sensor_data)
+    node.create_subscription(
+        DiagnosticArray, "/diagnostics", receive, qos_profile_sensor_data
+    )
     try:
         if stream:
             while rclpy.ok():

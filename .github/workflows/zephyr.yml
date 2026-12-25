@@ -92,4 +92,3 @@ jobs:
             -S "$FLASH" -S "$PSRAM" --sysbuild examples/app_examples -- \
             -DDTC_OVERLAY_FILE="$OVERLAY" -DEXTRA_CONF_FILE="$CONF"
           '
-

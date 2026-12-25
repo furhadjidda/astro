@@ -1,7 +1,8 @@
+from signal import SIGINT, signal
+
 import rclpy
-from rclpy.node import Node
 from builtin_interfaces.msg import Time as BuiltinTime
-from signal import signal, SIGINT
+from rclpy.node import Node
 
 
 class RosTimePublisher(Node):

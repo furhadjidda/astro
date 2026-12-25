@@ -6,9 +6,9 @@ Usage:
     python3 encode_puml.py *.puml
 """
 
+import base64
 import sys
 import zlib
-import base64
 
 _B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 _PUML = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"

@@ -1,20 +1,21 @@
+import os
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
-from launch_ros.actions import Node, PushRosNamespace
-from launch_ros.parameter_descriptions import ParameterValue
+from launch.conditions import IfCondition
+from launch.launch_description_sources import (
+    FrontendLaunchDescriptionSource,
+    PythonLaunchDescriptionSource,
+)
 from launch.substitutions import (
     LaunchConfiguration,
     PathJoinSubstitution,
     PythonExpression,
 )
+from launch_ros.actions import Node, PushRosNamespace
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
-from launch.launch_description_sources import (
-    FrontendLaunchDescriptionSource,
-    PythonLaunchDescriptionSource,
-)
-from launch.conditions import IfCondition
-import os
-from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description():
@@ -44,9 +45,7 @@ def generate_launch_description():
     angle_compensate = LaunchConfiguration("angle_compensate", default="true")
     scan_mode = LaunchConfiguration(
         "scan_mode",
-        default=PythonExpression(
-            ["{'a1': '', 'c1': 'Standard'}['", lidar_model, "']"]
-        ),
+        default=PythonExpression(["{'a1': '', 'c1': 'Standard'}['", lidar_model, "']"]),
     )
     use_sim_time = LaunchConfiguration("use_sim_time", default="false")
     diagnostics_disk_path = LaunchConfiguration("diagnostics_disk_path", default="/")
@@ -71,17 +70,22 @@ def generate_launch_description():
     }
 
     ld = LaunchDescription()
-    ld.add_action(DeclareLaunchArgument(
-        "diagnostics_disk_path", default_value="/",
-        description="Filesystem path to monitor for disk usage",
-    ))
-    ld.add_action(DeclareLaunchArgument(
-        "diagnostics_config",
-        default_value=PathJoinSubstitution(
-            [FindPackageShare("astro_sensor"), "config", "diagnostics.yaml"]
-        ),
-        description="Diagnostics parameter file",
-    ))
+    ld.add_action(
+        DeclareLaunchArgument(
+            "diagnostics_disk_path",
+            default_value="/",
+            description="Filesystem path to monitor for disk usage",
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "diagnostics_config",
+            default_value=PathJoinSubstitution(
+                [FindPackageShare("astro_sensor"), "config", "diagnostics.yaml"]
+            ),
+            description="Diagnostics parameter file",
+        )
+    )
     ld.add_action(
         DeclareLaunchArgument(
             "robot_namespace",
@@ -130,7 +134,9 @@ def generate_launch_description():
     for arg_name, default_value, description in oak_args:
         ld.add_action(
             DeclareLaunchArgument(
-                arg_name, default_value=default_value, description=description,
+                arg_name,
+                default_value=default_value,
+                description=description,
                 condition=IfCondition(LaunchConfiguration("enable_oak")),
             )
         )
@@ -234,7 +240,12 @@ def generate_launch_description():
         package="tf2_ros",
         executable="static_transform_publisher",
         arguments=[
-            "0", "0", "0", "0", "0", "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
             PythonExpression(["'", robot_namespace, "/base_link'"]),
             PythonExpression(["'", robot_namespace, "/base_footprint'"]),
         ],
@@ -243,7 +254,12 @@ def generate_launch_description():
         package="tf2_ros",
         executable="static_transform_publisher",
         arguments=[
-            "0", "0", "0", "0", "3.1416", "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "3.1416",
+            "0",
             PythonExpression(["'", robot_namespace, "/base_link'"]),
             PythonExpression(["'", robot_namespace, "/imu_link'"]),
         ],
@@ -252,7 +268,13 @@ def generate_launch_description():
         package="tf2_ros",
         executable="static_transform_publisher",
         arguments=[
-            "0", "0", "0", "0", "0", "1", "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "1",
+            "0",
             PythonExpression(["'", robot_namespace, "/base_link'"]),
             PythonExpression(["'", robot_namespace, "/laser'"]),
         ],
@@ -262,7 +284,12 @@ def generate_launch_description():
         package="tf2_ros",
         executable="static_transform_publisher",
         arguments=[
-            "0", "0", "0", "0", "0", "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
             PythonExpression(["'", robot_namespace, "/base_link'"]),
             PythonExpression(["'", robot_namespace, "/camera_link'"]),
         ],
@@ -273,14 +300,18 @@ def generate_launch_description():
         name="astro_ros_odometry",
         parameters=[
             {"frame_prefix": frame_prefix},
-            {"enable_diagnostics": ParameterValue(LaunchConfiguration("enable_diagnostics"), value_type=bool)},
+            {
+                "enable_diagnostics": ParameterValue(
+                    LaunchConfiguration("enable_diagnostics"), value_type=bool
+                )
+            },
             PathJoinSubstitution(
                 [
                     FindPackageShare("astro_dynamixel_odometry"),
                     "param",
                     f"{robot_model}.yaml",
                 ]
-            )
+            ),
         ],
         condition=is_enabled("enable_dynamixel"),
     )
@@ -393,12 +424,21 @@ def generate_launch_description():
         executable="astro_diagnostics",
         name="astro_diagnostics",
         output="screen",
-        parameters=[diagnostics_config, {
-            "disk_path": diagnostics_disk_path,
-            "watch_motors": ParameterValue(LaunchConfiguration("enable_dynamixel"), value_type=bool),
-            "watch_firmware": ParameterValue(LaunchConfiguration("enable_microros"), value_type=bool),
-            "watch_streams": ParameterValue(LaunchConfiguration("enable_microros"), value_type=bool),
-        }],
+        parameters=[
+            diagnostics_config,
+            {
+                "disk_path": diagnostics_disk_path,
+                "watch_motors": ParameterValue(
+                    LaunchConfiguration("enable_dynamixel"), value_type=bool
+                ),
+                "watch_firmware": ParameterValue(
+                    LaunchConfiguration("enable_microros"), value_type=bool
+                ),
+                "watch_streams": ParameterValue(
+                    LaunchConfiguration("enable_microros"), value_type=bool
+                ),
+            },
+        ],
         condition=is_enabled("enable_diagnostics"),
     )
 
@@ -406,7 +446,11 @@ def generate_launch_description():
         IncludeLaunchDescription(
             FrontendLaunchDescriptionSource(
                 PathJoinSubstitution(
-                    [FindPackageShare("foxglove_bridge"), "launch", "foxglove_bridge_launch.xml"]
+                    [
+                        FindPackageShare("foxglove_bridge"),
+                        "launch",
+                        "foxglove_bridge_launch.xml",
+                    ]
                 )
             ),
             launch_arguments={"address": "127.0.0.1", "port": "8765"}.items(),

@@ -3,6 +3,7 @@
 
 Usage: python3 imu_learn.py /your/imu_topic [seconds]
 """
+
 import sys
 import time
 
@@ -21,16 +22,18 @@ def summarize(accel: np.ndarray, gyro: np.ndarray) -> str:
     ax, ay, az = accel.mean(axis=0)
     roll = np.degrees(np.arctan2(ay, az))
     pitch = np.degrees(np.arctan2(-ax, np.hypot(ay, az)))
-    return "\n".join([
-        f"samples     : {len(accel)}",
-        f"accel mean  : {np.round(accel.mean(axis=0), 3)}",
-        f"accel std   : {np.round(accel.std(axis=0), 3)}",
-        f"accel p2p   : {np.round(np.ptp(accel, axis=0), 2)}",
-        f"magnitude   : {np.linalg.norm([ax, ay, az]):.3f} (expect about 9.81)",
-        f"roll, pitch : {roll:.2f}, {pitch:.2f} deg",
-        f"gyro mean   : {np.round(gyro.mean(axis=0), 5)} rad/s",
-        f"gyro std    : {np.round(gyro.std(axis=0), 4)}",
-    ])
+    return "\n".join(
+        [
+            f"samples     : {len(accel)}",
+            f"accel mean  : {np.round(accel.mean(axis=0), 3)}",
+            f"accel std   : {np.round(accel.std(axis=0), 3)}",
+            f"accel p2p   : {np.round(np.ptp(accel, axis=0), 2)}",
+            f"magnitude   : {np.linalg.norm([ax, ay, az]):.3f} (expect about 9.81)",
+            f"roll, pitch : {roll:.2f}, {pitch:.2f} deg",
+            f"gyro mean   : {np.round(gyro.mean(axis=0), 5)} rad/s",
+            f"gyro std    : {np.round(gyro.std(axis=0), 4)}",
+        ]
+    )
 
 
 def find_spikes(accel: np.ndarray, gyro: np.ndarray) -> np.ndarray:
@@ -46,8 +49,9 @@ def turn_angle(t: np.ndarray, gz: np.ndarray) -> float:
     return float(np.sum(0.5 * (rate[1:] + rate[:-1]) * np.diff(t)))
 
 
-def plot(t: np.ndarray, accel: np.ndarray, gyro: np.ndarray,
-         spikes: np.ndarray, title: str) -> None:
+def plot(
+    t: np.ndarray, accel: np.ndarray, gyro: np.ndarray, spikes: np.ndarray, title: str
+) -> None:
     fig, axes = plt.subplots(2, 1, sharex=True, figsize=(14, 8))
     panels = [(accel, "accel (m/s^2)"), (gyro, "gyro (rad/s)")]
     for axis, (data, label) in zip(axes, panels):

@@ -1,24 +1,17 @@
 import os
-from launch import LaunchDescription
-from launch_ros.actions import Node
-from ament_index_python.packages import get_package_share_directory
 
-
-import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch_ros.actions import Node
-from launch.substitutions import LaunchConfiguration
-from launch.actions import IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import ThisLaunchFileDir
+from launch.substitutions import LaunchConfiguration, ThisLaunchFileDir
+from launch_ros.actions import Node
 
 
 def generate_launch_description():
     package_name = "astro_slam"
     slam_config_dir = os.path.join(get_package_share_directory(package_name), "config")
-    robot_localization_config = os.path.join(slam_config_dir, "ekf.yaml")
+    # robot_localization_config = os.path.join(slam_config_dir, "ekf.yaml")
     imu_filter_config = os.path.join(slam_config_dir, "imu_filter.yaml")
     print(imu_filter_config)
 

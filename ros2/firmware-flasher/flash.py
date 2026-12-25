@@ -14,7 +14,10 @@ def main() -> int:
     manifest = json.loads((root / "manifest.json").read_text())
     if manifest["board"] != "rak3112/esp32s3/procpu":
         raise ValueError("Unsupported firmware board")
-    if [image["domain"] for image in manifest["images"]] != ["mcuboot", "astro_mcu_software"]:
+    if [image["domain"] for image in manifest["images"]] != [
+        "mcuboot",
+        "astro_mcu_software",
+    ]:
         raise ValueError("Unexpected sysbuild flash order")
 
     for image in manifest["images"]:
@@ -38,8 +41,15 @@ def main() -> int:
         raise ValueError("Set FIRMWARE_DEVICE to the device mapped into the container")
 
     subprocess.run(
-        ["west", "flash", "--no-rebuild", "--esp-device", device,
-         "--build-dir", str(root / "build" / "astro_mcu_software")],
+        [
+            "west",
+            "flash",
+            "--no-rebuild",
+            "--esp-device",
+            device,
+            "--build-dir",
+            str(root / "build" / "astro_mcu_software"),
+        ],
         cwd=root,
         check=True,
     )

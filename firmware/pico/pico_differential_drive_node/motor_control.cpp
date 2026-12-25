@@ -16,11 +16,14 @@
  */
 
 #include "motor_control.hpp"
-#include "pico/stdlib.h"
-#include <cmath>
+
 #include <sys/_intsup.h>
 #include <sys/_stdint.h>
 #include <sys/_types.h>
+
+#include <cmath>
+
+#include "pico/stdlib.h"
 
 static const uint8_t directionFwd[2] = {1, 0};
 static const uint8_t directionBkwd[2] = {0, 1};
@@ -41,8 +44,7 @@ void motor_control::Init() {
 }
 
 void motor_control::MotorRun(MotorId aMotorId, MotorDirection aDirection, uint8_t aSpeed) {
-    if (aSpeed > 4096)
-        return;
+    if (aSpeed > 4096) return;
 
     // Serial.println("set PWM PIN " + std::string(mMotor[aMotorId].GetPwmPinValue()) + " speed = " +
     // std::string(aSpeed)); Serial.println("set pin A " + std::string(mMotor[aMotorId].GetPinAValue()) +
@@ -68,8 +70,7 @@ void motor_control::SetSpeed(MotorId aMotorId, int8_t aSpeed) {
 
 void motor_control::SetMotorRateAndDirection(MotorId aMotorId, int aPwmRef, const float aRateRef) {
     // avoid noisy pwm range
-    if (abs(aRateRef) < 0.1)
-        aPwmRef = 0;
+    if (abs(aRateRef) < 0.1) aPwmRef = 0;
 
     // write pwm -- CONTROLS THE SPEED
     mPwm.SetServoPulse(mMotor[aMotorId].GetPwmPinValue(), abs(aPwmRef));
@@ -119,7 +120,6 @@ void motor_control::AngularVelocity(MotorId aId) {
         currentMillis = millis();
         // Serial.println(" currentMillis = " + currentMillis );
         if (currentMillis - previousMillis > interval) {
-
             previousMillis = currentMillis;
             CalculateAngularVelocity(aId, AngularVelARad, AngularVelADegree, RpmA);
             // Serial.println(" Speed: " + std::string(RpmA) + " RPM");

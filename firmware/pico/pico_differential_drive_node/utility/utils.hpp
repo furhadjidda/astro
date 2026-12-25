@@ -17,11 +17,10 @@
 #ifndef UTILS_HPP
 #define UTILS_HPP
 
-template <typename T> T constrain(T value, T minValue, T maxValue) {
-    if (value < minValue)
-        return minValue;
-    if (value > maxValue)
-        return maxValue;
+template <typename T>
+T constrain(T value, T minValue, T maxValue) {
+    if (value < minValue) return minValue;
+    if (value > maxValue) return maxValue;
     return value;
 }
 
