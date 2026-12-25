@@ -52,3 +52,19 @@ git submodule update --init --recursive
 Follow [Getting started](docs/01-getting-started.md) for Pi prerequisites,
 model selection, firmware configuration and deployment. The Pi host normally
 runs Ubuntu 22.04; the ROS container runs Ubuntu 24.04 and ROS 2 Jazzy.
+
+## Pre-commit checks
+
+Install `pre-commit` and PyYAML in your Python environment, then enable the
+repository hook:
+
+```bash
+python3 -m pip install pre-commit PyYAML
+pre-commit install
+```
+
+The hooks check whitespace, YAML, merge markers and added file sizes; Ruff
+checks and formats Python, and clang-format formats C/C++. The firmware flasher
+tests run when a file under `ros2/firmware-flasher/` or
+`ros2/tests/test_firmware_flasher.py` is staged. Run all checks across the
+repository with `pre-commit run --all-files`.

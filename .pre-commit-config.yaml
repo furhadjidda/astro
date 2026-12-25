@@ -1,0 +1,32 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        args: [--fix, --extend-select, I]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v18.1.8
+    hooks:
+      - id: clang-format
+        types_or: [c, c++]
+
+  - repo: local
+    hooks:
+      - id: firmware-flasher-tests
+        name: Run firmware flasher tests
+        entry: python3 -m unittest discover -s ros2/tests -p test_firmware_flasher.py
+        language: system
+        types: [python]
+        files: ^ros2/(firmware-flasher/.*|tests/test_firmware_flasher\.py)$
+        pass_filenames: false
