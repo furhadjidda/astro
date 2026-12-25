@@ -1,3 +1,5 @@
+"""Tests for firmware bundling, flashing, health, and version utilities."""
+
 import importlib.util
 import io
 import json
@@ -28,6 +30,8 @@ BUILD_ID = "0123456789abcdef0123456789abcdef"
 
 
 class FirmwareBundleTests(unittest.TestCase):
+    """Test firmware bundling and flashing with temporary build files."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -71,6 +75,7 @@ class FirmwareBundleTests(unittest.TestCase):
         self.temp.cleanup()
 
     def bundle(self):
+        """Create a manifest and packaged images for the test build."""
         destination = self.root / "bundle"
         destination.mkdir()
         manifest = build.make_manifest(self.build, destination, BUILD_ID, "8888")
@@ -78,6 +83,11 @@ class FirmwareBundleTests(unittest.TestCase):
         return destination, manifest
 
     def test_bundle_and_flash_in_sysbuild_order(self):
+        """Check bundle image order and the west command used to flash it.
+
+        The subprocess is mocked, so this verifies the command without flashing
+        a physical board.
+        """
         destination, manifest = self.bundle()
         self.assertEqual([i["address"] for i in manifest["images"]], ["0x0", "0x20000"])
         with patch.object(flash, "__file__", str(destination / "flash.py")), \
@@ -92,6 +102,7 @@ class FirmwareBundleTests(unittest.TestCase):
         )
 
     def test_missing_device_stops_before_flashing(self):
+        """Reject an empty device setting before invoking west flash."""
         destination, _ = self.bundle()
         with patch.object(flash, "__file__", str(destination / "flash.py")), \
              patch.object(sys, "argv", ["flash.py", "--flash"]), \
@@ -102,6 +113,7 @@ class FirmwareBundleTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_corruption_stops_before_flashing(self):
+        """Detect an image changed after bundling and stop before invoking west."""
         destination, _ = self.bundle()
         (destination / "build/astro_mcu_software/astro_mcu_software/zephyr/firmware.bin").write_bytes(b"corrupt")
         with patch.object(flash, "__file__", str(destination / "flash.py")), \
@@ -112,6 +124,11 @@ class FirmwareBundleTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_workspace_relocates_sysbuild_paths(self):
+        """Check relocated sysbuild paths and packaged image files.
+
+        The flash workspace must point to its runtime location rather than the
+        temporary build directory used to create the bundle.
+        """
         destination, manifest = self.bundle()
         zephyr = self.root / "source" / "zephyr"
         for path in ("scripts/west-commands.yml", "boards/rakwireless/rak3112/board.yml",
@@ -134,6 +151,7 @@ class FirmwareBundleTests(unittest.TestCase):
             self.assertTrue((destination / image["file"]).is_file())
 
     def test_rejects_wrong_port_and_missing_identity(self):
+        """Reject a wrong micro-ROS port and an image missing its build ID."""
         with self.assertRaisesRegex(ValueError, "UDP"):
             build.make_manifest(self.build, self.root / "wrong-port", BUILD_ID, "8889")
         (self.build / "astro_mcu_software" / "zephyr" / "firmware.bin").write_bytes(b"old")
@@ -143,6 +161,7 @@ class FirmwareBundleTests(unittest.TestCase):
             build.make_manifest(self.build, destination, BUILD_ID, "8888")
 
     def test_rejects_unexpected_order(self):
+        """Reject a manifest that would flash the application before MCUBoot."""
         (self.build / "domains.yaml").write_text(yaml.safe_dump({
             "flash_order": ["astro_mcu_software", "mcuboot"]
         }))
@@ -151,6 +170,8 @@ class FirmwareBundleTests(unittest.TestCase):
 
 
 class FirmwareHealthTests(unittest.TestCase):
+    """Test firmware health checks using mocked ROS APIs and messages."""
+
     def setUp(self):
         node = MagicMock()
         ros = types.ModuleType("rclpy")
@@ -176,6 +197,7 @@ class FirmwareHealthTests(unittest.TestCase):
         self.interrupted = executors.ExternalShutdownException
 
     def test_only_matching_build_id_is_accepted(self):
+        """Fail on a mismatched build ID, but pass when the expected ID arrives."""
         with patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
              patch.dict(os.environ, {"ASTRO_ROBOT_NAMESPACE": "robot1"}):
             with patch.object(self.health.time, "monotonic", side_effect=[0, 0, 0, 181]):
@@ -191,6 +213,7 @@ class FirmwareHealthTests(unittest.TestCase):
                 self.assertEqual(self.health.main(), 0)
 
     def test_subscribes_to_the_configured_robot_namespace(self):
+        """Build the firmware-health topic from each configured robot namespace."""
         for namespace, model, device in (
             ("robot1", "burger", "/dev/rak_wireless_esp32s3"),
             ("robot2", "waffle", "/dev/rak_19007_esp32s3"),
@@ -211,6 +234,7 @@ class FirmwareHealthTests(unittest.TestCase):
                 )
 
     def test_defaults_to_robot1_without_namespace(self):
+        """Use robot1's health topic when no robot namespace is configured."""
         with patch.dict(os.environ, {}, clear=True), \
              patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
              patch.object(self.health.time, "monotonic", side_effect=[0, 0, 0]):
@@ -221,6 +245,7 @@ class FirmwareHealthTests(unittest.TestCase):
             self.assertEqual(self.node.create_subscription.call_args.args[1], "/robot1/astro/firmware_build_id")
 
     def test_rejects_invalid_namespace_before_starting_ros(self):
+        """Reject empty or malformed namespaces before initializing ROS."""
         for namespace in ("", "robot/2", "2robot"):
             with self.subTest(namespace=namespace), \
                  patch.dict(os.environ, {"ASTRO_ROBOT_NAMESPACE": namespace}), \
@@ -230,6 +255,7 @@ class FirmwareHealthTests(unittest.TestCase):
                 self.ros.init.assert_not_called()
 
     def test_external_shutdown_reports_failure_and_cleans_up(self):
+        """Report an external ROS shutdown as failure and release ROS resources."""
         self.ros.spin_once.side_effect = self.interrupted()
         with patch.object(sys, "argv", ["check_health.py", BUILD_ID]), \
              patch("sys.stderr") as stderr:
@@ -240,6 +266,8 @@ class FirmwareHealthTests(unittest.TestCase):
 
 
 class FirmwareVersionTests(unittest.TestCase):
+    """Test firmware-version reads with a mocked ROS node and publisher."""
+
     def setUp(self):
         self.node = MagicMock()
         self.node.count_publishers.return_value = 1
@@ -261,6 +289,7 @@ class FirmwareVersionTests(unittest.TestCase):
         self.reader = load("firmware_version", ROOT / "firmware-flasher" / "read_version.py")
 
     def test_reads_fresh_version_from_running_robot_namespace(self):
+        """Read and emit a fresh version from the configured robot's topic."""
         self.ros.spin_once.side_effect = lambda *args, **kwargs: self.node.create_subscription.call_args.args[2](
             types.SimpleNamespace(data="1.2.3")
         )
@@ -272,6 +301,7 @@ class FirmwareVersionTests(unittest.TestCase):
         self.node.destroy_node.assert_called_once()
 
     def test_timeout_and_multiple_publishers_return_unknown(self):
+        """Return an unknown version when the read times out or has many publishers."""
         with patch.object(self.reader.time, "monotonic", side_effect=[0, 7]), \
              patch("sys.stdout", new_callable=io.StringIO) as output:
             self.reader.main()

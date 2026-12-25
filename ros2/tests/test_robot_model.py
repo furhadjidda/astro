@@ -1,3 +1,5 @@
+"""Tests for robot model, ROS launch, and Pi deployment configuration."""
+
 import hashlib
 import importlib.util
 import math
@@ -62,6 +64,8 @@ def module(name, **attributes):
 
 
 class RobotModelTest(unittest.TestCase):
+    """Inspect robot launch descriptions using lightweight ROS API stand-ins."""
+
     def setUp(self):
         modules = {
             "launch": module("launch", LaunchDescription=LaunchDescription),
@@ -118,6 +122,7 @@ class RobotModelTest(unittest.TestCase):
         return result
 
     def test_selected_model_is_published(self):
+        """Check default and explicit models select the matching robot URDF."""
         for path in DESCRIPTION_LAUNCHES:
             for value, expected in ((None, "waffle"), ("waffle", "waffle"), ("burger", "burger")):
                 with self.subTest(path=path, value=value), patch.dict(os.environ, {}, clear=True):
@@ -138,6 +143,7 @@ class RobotModelTest(unittest.TestCase):
                     )
 
     def test_navigation_selects_model_and_preserves_override(self):
+        """Check navigation selects each model's YAML and forwards its argument."""
         path = NAVIGATION / "launch/navigation2.launch.py"
         for value, expected in ((None, "waffle"), ("waffle", "waffle"), ("burger", "burger")):
             with self.subTest(value=value), patch.dict(os.environ, {}, clear=True):
@@ -160,6 +166,11 @@ class RobotModelTest(unittest.TestCase):
                 self.assertIs(dict(include.kwargs["launch_arguments"])["params_file"], config)
 
     def test_bringup_selects_lidar_defaults_independently_of_robot_model(self):
+        """Check lidar defaults do not depend on Burger versus Waffle.
+
+        The lidar model chooses its default baud rate and scan mode, while
+        explicit launch overrides must still take precedence.
+        """
         path = DESCRIPTION_LAUNCHES[0]
         for model in (None, "waffle", "burger"):
             with self.subTest(model=model), patch.dict(os.environ, {}, clear=True):
@@ -193,6 +204,7 @@ class RobotModelTest(unittest.TestCase):
                             )
 
     def test_bringup_uses_robot_namespace_for_group_and_frames(self):
+        """Check the configured namespace is applied to the group and TF frames."""
         with patch.dict(
             os.environ,
             {"ASTRO_ROBOT_NAMESPACE": "robot2"},
@@ -224,6 +236,7 @@ class RobotModelTest(unittest.TestCase):
         self.assertEqual(static_tf.kwargs["package"], "tf2_ros")
 
     def test_bringup_selects_the_configured_microros_agent(self):
+        """Check the selected micro-ROS transport enables only its matching agent."""
         with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", return_value=True):
             description = self.load_launch(DESCRIPTION_LAUNCHES[0]).generate_launch_description()
         agents = {
@@ -245,6 +258,7 @@ class RobotModelTest(unittest.TestCase):
                 self.assertEqual(expression.perform(settings) == "True", name == selected)
 
     def test_foxglove_is_optional_and_outside_robot_namespace(self):
+        """Check Foxglove defaults off and its bridge include is outside the robot group."""
         with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", return_value=True):
             description = self.load_launch(DESCRIPTION_LAUNCHES[0]).generate_launch_description()
         argument = next(action for action in description.actions
@@ -259,6 +273,7 @@ class RobotModelTest(unittest.TestCase):
         self.assertEqual(path[1:], ["launch", "foxglove_bridge_launch.xml"])
 
     def test_invalid_model_is_rejected(self):
+        """Reject an unsupported robot model in every supported launch entry point."""
         paths = (*DESCRIPTION_LAUNCHES, NAVIGATION / "launch/navigation2.launch.py")
         for path in paths:
             with self.subTest(path=path), patch.dict(os.environ, {"ASTRO_ROBOT_MODEL": "../burger"}):
@@ -266,6 +281,7 @@ class RobotModelTest(unittest.TestCase):
                     self.load_launch(path).generate_launch_description()
 
     def test_burger_meshes_resolve_in_description_package(self):
+        """Check Burger mesh URIs point to files inside the description package."""
         root = ET.parse(DESCRIPTION / "urdf/burger.urdf").getroot()
         meshes = root.findall(".//mesh")
         self.assertTrue(meshes)
@@ -276,6 +292,7 @@ class RobotModelTest(unittest.TestCase):
             self.assertTrue((DESCRIPTION / uri[len(prefix):]).is_file(), uri)
 
     def test_burger_costmaps_cover_documented_dimensions(self):
+        """Check the Burger costmap radius covers the robot footprint and margin."""
         params = yaml.safe_load((NAVIGATION / "param/burger.yaml").read_text())
         local = params["local_costmap"]["local_costmap"]["ros__parameters"]["robot_radius"]
         global_radius = params["global_costmap"]["global_costmap"]["ros__parameters"]["robot_radius"]
@@ -284,8 +301,11 @@ class RobotModelTest(unittest.TestCase):
 
 
 class PiMicroRosTest(unittest.TestCase):
+    """Check deployment configuration and scripts without deploying to a robot."""
+
     @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
     def test_foxglove_deployment_option(self):
+        """Check Foxglove defaults, opt-in forwarding, and invalid-value rejection."""
         if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
             self.skipTest("Docker Compose plugin required")
         env = os.environ.copy()
@@ -312,6 +332,7 @@ class PiMicroRosTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
     def test_deployment_defaults_and_serial_override(self):
+        """Check default UDP settings and explicit serial/port overrides."""
         if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
             self.skipTest("Docker Compose plugin required")
         env = os.environ.copy()
@@ -340,6 +361,7 @@ class PiMicroRosTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
     def test_realsense_deployment_for_both_models_and_camera_combinations(self):
+        """Check RealSense settings for both robots and OAK enablement combinations."""
         if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
             self.skipTest("Docker Compose plugin required")
         env = os.environ.copy()
@@ -362,6 +384,10 @@ class PiMicroRosTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("make"), "make required")
     def test_realsense_make_forwarding_and_validation(self):
+        """Check Make targets forward RealSense settings and reject invalid values.
+
+        Commands run with make's dry-run flag, so this does not deploy or flash.
+        """
         env = os.environ.copy()
         env.pop("ENABLE_REALSENSE", None)
         with tempfile.TemporaryDirectory() as directory:
@@ -394,6 +420,7 @@ class PiMicroRosTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("docker") and shutil.which("make"), "Docker Compose and make required")
     def test_oak_deployment_defaults_and_modes(self):
+        """Check OAK deployment defaults, RGB/RGBD selection, and validation."""
         if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode:
             self.skipTest("Docker Compose plugin required")
         env = os.environ.copy()
@@ -427,6 +454,11 @@ class PiMicroRosTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
 
     def test_remote_firmware_and_overlay_scripts_apply_realsense_selection(self):
+        """Check remote scripts pass RealSense/model settings to Docker.
+
+        A temporary fake Docker executable records calls; no remote host or
+        physical firmware is accessed.
+        """
         for model in ("burger", "waffle"):
             for enabled in ("false", "true"):
                 for script in ("flash-on-pi.sh", "overlay-apply-on-pi.sh"):
