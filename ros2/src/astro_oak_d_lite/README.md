@@ -46,5 +46,5 @@ TF tree or pass `parent_frame:=base_link`. Device calibration supplies the
 camera model and internal transforms automatically, including for OAK-D Lite.
 
 Install the ROS distribution's `depthai-ros-v3` package before launching
-(`ros-humble-depthai-ros-v3` on Humble). It is already included in the project's
+(`ros-jazzy-depthai-ros-v3` on Jazzy). It is already included in the project's
 ROS Docker images.

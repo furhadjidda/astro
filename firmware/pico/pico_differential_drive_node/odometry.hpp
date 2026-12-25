@@ -17,11 +17,6 @@
 
 #ifndef __ODOMETRY_HPP__
 #define __ODOMETRY_HPP__
-#include "common.hpp"
-#include "encoder.hpp"
-#include "median_filter.hpp"
-#include "motor_control.hpp"
-#include <cmath>
 #include <geometry_msgs/msg/twist.h>
 #include <nav_msgs/msg/odometry.h>
 #include <rcl/error_handling.h>
@@ -32,16 +27,22 @@
 #include <std_msgs/msg/string.h>
 #include <sys/_stdint.h>
 
-class Odometry {
+#include <cmath>
 
-  public:
+#include "common.hpp"
+#include "encoder.hpp"
+#include "median_filter.hpp"
+#include "motor_control.hpp"
+
+class Odometry {
+   public:
     void Init(motor_control *aMotorControl);
     void SetPublisher(rcl_publisher_t *aPub);
     void CalculateOdometry(nav_msgs__msg__Odometry &aOdometry);
     void UpdateOdometry();
     void cmd_vel_callback(const void *msgin);
 
-  private:
+   private:
     float RunningAverage(float mPrevAvg, const float aVal, const int aSize);
     void UpdateMotorOdometry(MotorId motorId, unsigned long &motorPrevTime, float &motorFilteredIncrementPerSecond,
                              float &motorRateEst, int &motorFilteredDirection, median_filter &motorDirFilter);

@@ -1,25 +1,33 @@
+import json
 import os
 import sys
-import json
+from pathlib import Path
+
 import paramiko
 from paramiko import SSHClient
-from scp import SCPClient
+from PyQt5.QtGui import (
+    QIcon,  # Add this import at the top
+    QPixmap,  # Add at the top if not already imported
+)
 from PyQt5.QtWidgets import (
     QApplication,
-    QWidget,
-    QVBoxLayout,
-    QPushButton,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QLineEdit,
-    QInputDialog,
     QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QIcon  # Add this import at the top
-from PyQt5.QtGui import QPixmap  # Add at the top if not already imported
+from scp import SCPClient
 
 SETTINGS_FILE = "scp_transfer_settings.json"
+ROBOT_IMAGE = (
+    Path(__file__).resolve().parents[2]
+    / "images"
+    / "turtlebot3_burger_waffle_differential_drive.png"
+)
 
 
 class SCPTransferUI(QWidget):
@@ -38,9 +46,7 @@ class SCPTransferUI(QWidget):
         self.setWindowTitle("Astro SCP Transfer Tool")
         self.setGeometry(100, 100, 400, 250)
 
-        # Set taskbar icon
-        # Make sure this file exists in the same directory
-        self.setWindowIcon(QIcon("../images/atro.ico"))
+        self.setWindowIcon(QIcon(str(ROBOT_IMAGE)))
 
         layout = QVBoxLayout()
 
@@ -184,7 +190,7 @@ class SCPTransferUI(QWidget):
         )
 
         # Use custom icon image on the left side
-        pixmap = QPixmap("../images/atro.ico")  # Or use .ico if supported
+        pixmap = QPixmap(str(ROBOT_IMAGE))
         msg.setIconPixmap(pixmap.scaled(64, 64))  # Resize as needed
 
         # Set the custom light green background for the pop-up

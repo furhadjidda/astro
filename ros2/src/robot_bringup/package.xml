@@ -30,9 +30,11 @@
   <exec_depend>rclcpp_components</exec_depend>
   <exec_depend>micro_ros_agent</exec_depend>
   <exec_depend>astro_dynamixel_odometry</exec_depend>
+  <exec_depend>astro_sensor</exec_depend>
   <exec_depend>realsense2_camera_msgs</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>astro_oak_d_lite</exec_depend>
+  <exec_depend>foxglove_bridge</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

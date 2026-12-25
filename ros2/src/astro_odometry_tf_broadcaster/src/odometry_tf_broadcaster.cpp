@@ -20,43 +20,37 @@
  */
 #include <functional>
 #include <memory>
+#include <nav_msgs/msg/odometry.hpp>
 #include <sstream>
 #include <string>
 
-
+#include "geometry_msgs/msg/transform_stamped.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "tf2/LinearMath/Quaternion.h"
 #include "tf2_ros/transform_broadcaster.h"
-#include <nav_msgs/msg/odometry.hpp>
-#include "geometry_msgs/msg/transform_stamped.hpp"
 
-
-class FramePublisher : public rclcpp::Node
-{
-public:
-    FramePublisher()
-    : Node("odometry_tf_broadcaser")
-    {
+class FramePublisher : public rclcpp::Node {
+   public:
+    FramePublisher() : Node("odometry_tf_broadcaser") {
+        frame_prefix_ = this->declare_parameter<std::string>("frame_prefix", "");
         // Initialize the transform broadcaster
         mTfBroadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
 
         // Subscribe to a turtle{1}{2}/pose topic and call handle_turtle_pose
         // callback function on each message
         mSubscription = this->create_subscription<nav_msgs::msg::Odometry>(
-        "/odom", 10,
-        std::bind(&FramePublisher::HandleOdometryMsg, this, std::placeholders::_1));
+            "odom", 10, std::bind(&FramePublisher::HandleOdometryMsg, this, std::placeholders::_1));
     }
 
-private:
-    void HandleOdometryMsg(const std::shared_ptr<nav_msgs::msg::Odometry> msg)
-    {
+   private:
+    void HandleOdometryMsg(const std::shared_ptr<nav_msgs::msg::Odometry> msg) {
         geometry_msgs::msg::TransformStamped t;
 
         // Read message content and assign it to
         // corresponding tf variables
         t.header.stamp = this->get_clock()->now();
-        t.header.frame_id = msg->header.frame_id;
-        t.child_frame_id = msg->child_frame_id;
+        t.header.frame_id = prefixed_frame(msg->header.frame_id);
+        t.child_frame_id = prefixed_frame(msg->child_frame_id);
 
         // Turtle only exists in 2D, thus we get x and y translation
         // coordinates from the message and set the z coordinate to 0
@@ -70,14 +64,21 @@ private:
         mTfBroadcaster->sendTransform(t);
     }
 
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr mSubscription;
-  std::unique_ptr<tf2_ros::TransformBroadcaster> mTfBroadcaster;
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr mSubscription;
+    std::unique_ptr<tf2_ros::TransformBroadcaster> mTfBroadcaster;
+    std::string frame_prefix_;
+
+    std::string prefixed_frame(const std::string &frame) const {
+        if (frame_prefix_.empty() || frame.rfind(frame_prefix_, 0) == 0) {
+            return frame;
+        }
+        return frame_prefix_ + frame;
+    }
 };
 
-int main(int argc, char * argv[])
-{
-  rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<FramePublisher>());
-  rclcpp::shutdown();
-  return 0;
+int main(int argc, char *argv[]) {
+    rclcpp::init(argc, argv);
+    rclcpp::spin(std::make_shared<FramePublisher>());
+    rclcpp::shutdown();
+    return 0;
 }

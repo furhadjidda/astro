@@ -8,7 +8,7 @@ link_directories(${CMAKE_SOURCE_DIR}/gnss_node_firmware/gnss_parser)
 enable_testing()
 
 # Add a simple test executable
-add_executable(${PROJECT_NAME} 
+add_executable(${PROJECT_NAME}
     test_main.cpp
     gnss_sensor_node_test.cpp
     ${ROOT_DIR_FIRMWARE}/gnss_node_firmware/gnss_parser/gnss_parser.cpp

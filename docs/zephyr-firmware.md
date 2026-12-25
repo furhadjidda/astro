@@ -6,11 +6,20 @@ Firmware for Zephyr RTOS-based boards (ESP32-S3, RAK Wireless, etc.) running mic
 
 | App | Directory | Description |
 |-----|-----------|-------------|
-| `app_sensor_node` | `firmware/zephyr/app_sensor_node/` | Combined sensor node (IMU, GNSS, display) for Zephyr boards |
-| `app_microros_node` | `firmware/zephyr/app_microros_node/` | micro-ROS node for sensor data publishing |
-| `app_bluetooth` | `firmware/zephyr/app_bluetooth/` | BLE connectivity application |
-| `app_sd_card_fs` | `firmware/zephyr/app_sd_card_fs/` | SD card filesystem for data logging |
-| `app_examples` | `firmware/zephyr/app_examples/` | Example and test applications |
+| `app_sensor_node` | `firmware/zephyr/examples/app_sensor_node/` | Combined sensor node (IMU, GNSS, display) for Zephyr boards |
+| `astro_mcu_software` | `firmware/zephyr/astro_mcu_software/` | micro-ROS node for sensor data publishing |
+| `app_bluetooth` | `firmware/zephyr/examples/app_bluetooth/` | BLE connectivity application |
+| `app_sd_card_fs` | `firmware/zephyr/examples/app_sd_card_fs/` | SD card filesystem for data logging |
+| `app_examples` | `firmware/zephyr/examples/app_examples/` | Example and test applications |
+
+The micro-ROS node requests a 50 Hz publish rate for `iim42652_imu_raw` using
+best-effort QoS. Subscribers must accept best-effort delivery. Acceleration
+and angular velocity are in m/s² and rad/s in `iim42652_imu_frame`; mounting
+transforms belong in TF/URDF. The requested rate can be affected by other
+callbacks and storage I/O.
+
+The IIM42652 driver's existing full-scale `sensor_attr_set` inputs are in g
+for acceleration and degrees/s for gyro, rather than Zephyr's usual SI units.
 
 ## Supported Boards
 
@@ -20,6 +29,11 @@ Firmware for Zephyr RTOS-based boards (ESP32-S3, RAK Wireless, etc.) running mic
 | RAK3112 (ESP32-S3) | `rak3112/esp32s3/procpu` | `boards/rak_wireless_rak3312.overlay` | `boards/rak_wireless_rak3312.conf` |
 | ESP32-S3 DevKitC | `esp32s3_devkitc/esp32s3/procpu` | `boards/esp32s3_devkitc.overlay` | `boards/esp32_s3.conf` |
 | Pimoroni Pico Plus 2 | `pico_plus2/rp2350b/m33` | `boards/pimoroni_pico_plus_2w.overlay` | `boards/pimoroni_pico_plus_2w.conf` |
+
+For the RAK `astro_mcu_software`, the overlay and config instead use the
+`rak_wireless_rak3312_<model>` basename, with `<model>` set to `waffle`
+(the default) or `burger`. Other RAK apps continue using the generic files in
+the table.
 
 ## Prerequisites
 
@@ -89,7 +103,7 @@ west --version
 ```
 
 `catkin_pkg`, Colcon, and the Empy 3.x pin are needed by the bundled
-micro-ROS **Humble** build, in addition to Zephyr's own Python requirements.
+micro-ROS **Jazzy** build, in addition to Zephyr's own Python requirements.
 
 #### 3. Install SDK 1.0.1 and the ESP32-S3 compiler
 
@@ -142,7 +156,7 @@ test -x "$ZEPHYR_SDK_INSTALL_DIR/gnu/xtensa-espressif_esp32s3_zephyr-elf/bin/xte
 
 Expect Python 3.12+, a Zephyr checkout tagged `v4.4.0`, and a successful
 compiler-path check. The post-init setuptools pin matches CI and protects
-micro-ROS Humble compatibility after Zephyr installs its requirements.
+micro-ROS Jazzy compatibility after Zephyr installs its requirements.
 
 **What `just zephyr-init` does:** initializes Astro's West workspace from its
 manifest, fetches modules on a fresh workspace, installs Python requirements
@@ -164,12 +178,12 @@ python -m pip install "setuptools<80"
 Before the first build, create the private local configuration:
 
 ```bash
-test -e firmware/zephyr/app_microros_node/local.conf || \
-  cp firmware/zephyr/app_microros_node/local.conf.example \
-     firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/astro_mcu_software/local.conf || \
+  cp firmware/zephyr/astro_mcu_software/local.conf.example \
+     firmware/zephyr/astro_mcu_software/local.conf
 ```
 
-Edit `app_microros_node/local.conf` and set:
+Edit `astro_mcu_software/local.conf` and set:
 
 ```ini
 CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
@@ -201,21 +215,36 @@ just zephyr app_sensor_node rak
 
 # Adafruit Feather ESP32-S3
 just zephyr app_sensor_node feather
+
+# RAK micro-ROS app: default waffle, or explicitly select burger.
+just zephyr astro_mcu_software rak
+ROBOT_MODEL=burger just zephyr astro_mcu_software rak
 ```
 
 The recipes use pristine build directories when switching boards. Micro-ROS
 dependencies and generated files are contained in the application build directory.
+The RAK micro-ROS recipe selects both model-specific files using `ROBOT_MODEL`.
+The matching files currently have identical contents and can be customized
+independently. Other apps continue using their board-specific files.
 
 ### Flashing
 
 ```bash
 # Build and flash the RAK micro-ROS application.
 just zephyr-microros-rak
+ROBOT_MODEL=burger just zephyr-microros-rak /dev/ttyUSB0
 
-# Or flash an existing ESP32 build manually.
+# Flash an existing local RAK micro-ROS build from the Zephyr workspace.
 cd firmware/zephyr
-west flash --esp-device /dev/<device_symlink> --build-dir build/<app>
+west flash --esp-device /dev/rak_wireless_esp32s3 --build-dir build/astro_mcu_software/
 ```
+
+The manual command flashes the existing build; it does not rebuild it. Run it
+with the Zephyr environment active and the board connected to the development
+host. `/dev/rak_wireless_esp32s3` is a local device symlink: verify it exists
+with `ls -l /dev/rak_wireless_esp32s3`, or substitute the actual device path.
+The repository's RAK udev rules use different names; see
+[Hardware Setup](hardware-setup.md).
 
 See [Build, Flash, and Use Astro](build-flash-use.md) for supported recipe arguments and clean-build guidance.
 

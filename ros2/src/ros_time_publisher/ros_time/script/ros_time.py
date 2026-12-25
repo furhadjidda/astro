@@ -1,14 +1,15 @@
+from signal import SIGINT, signal
+
 import rclpy
-from rclpy.node import Node
 from builtin_interfaces.msg import Time as BuiltinTime
-from signal import signal, SIGINT
+from rclpy.node import Node
 
 
 class RosTimePublisher(Node):
     def __init__(self):
         super().__init__("ros_time_publisher")
         # Create a publisher on the /ros_time topic
-        self.publisher_ = self.create_publisher(BuiltinTime, "/ros_time", 10)
+        self.publisher_ = self.create_publisher(BuiltinTime, "ros_time", 10)
         # Set up a timer to publish the message at regular intervals
         timer_period = 0.001  # Publish every 1 second
         self.timer = self.create_timer(timer_period, self.publish_ros_time)

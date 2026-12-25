@@ -16,6 +16,7 @@
  */
 
 #include <gtest/gtest.h>
+
 #include "gnss_parser.hpp"
 
 // Test fixture for Adafruit_GPS
@@ -37,9 +38,10 @@ TEST_F(GnssParserTests, ParseValidGGA) {
     std::string nmea_sentence("$GNGGA,050727.000,3850.2311,N,09447.3415,W,1,7,1.16,342.7,M,-30.0,M,,*78");
     gnss_parser parser;
     ASSERT_NE(nmea_sentence.find("$GNGGA"), std::string::npos);
-    ASSERT_EQ((std::string::npos != nmea_sentence.find("$GPGGA") || std::string::npos != nmea_sentence.find("$GNGGA")), true);
-    auto tokens = parser.split(nmea_sentence,',');
-    ASSERT_GE(tokens.size(),15);
+    ASSERT_EQ((std::string::npos != nmea_sentence.find("$GPGGA") || std::string::npos != nmea_sentence.find("$GNGGA")),
+              true);
+    auto tokens = parser.split(nmea_sentence, ',');
+    ASSERT_GE(tokens.size(), 15);
     parser.parseGGA(tokens);
 }
 // $GNGGA,235943.100,,,,,0,0,,,M,,M,,*5D
@@ -47,9 +49,10 @@ TEST_F(GnssParserTests, ParseValidGGA2) {
     std::string nmea_sentence("$GNGGA,235943.100,,,,,0,0,,,M,,M,,*5D");
     gnss_parser parser;
     ASSERT_NE(nmea_sentence.find("$GNGGA"), std::string::npos);
-    ASSERT_EQ((std::string::npos != nmea_sentence.find("$GPGGA") || std::string::npos != nmea_sentence.find("$GNGGA")), true);
-    auto tokens = parser.split(nmea_sentence,',');
-    ASSERT_GE(tokens.size(),15);
+    ASSERT_EQ((std::string::npos != nmea_sentence.find("$GPGGA") || std::string::npos != nmea_sentence.find("$GNGGA")),
+              true);
+    auto tokens = parser.split(nmea_sentence, ',');
+    ASSERT_GE(tokens.size(), 15);
     for (auto& token : tokens) {
         if (token.empty()) {
             token = "0";
@@ -65,9 +68,10 @@ TEST_F(GnssParserTests, ParseValidGGA3) {
     std::string nmea_sentence("$GNVTG,0.00,T,,M,0.00,N,0.00,K,N*2C\r$GNGGA,000009.100,,,,,0,0,,,M,,M,,*5E\r\n");
     gnss_parser parser;
     ASSERT_NE(nmea_sentence.find("$GNGGA"), std::string::npos);
-    ASSERT_EQ((std::string::npos != nmea_sentence.find("$GPGGA") || std::string::npos != nmea_sentence.find("$GNGGA")), true);
-    auto tokens = parser.split(nmea_sentence,',');
-    ASSERT_GE(tokens.size(),15);
+    ASSERT_EQ((std::string::npos != nmea_sentence.find("$GPGGA") || std::string::npos != nmea_sentence.find("$GNGGA")),
+              true);
+    auto tokens = parser.split(nmea_sentence, ',');
+    ASSERT_GE(tokens.size(), 15);
     for (auto& token : tokens) {
         if (token.empty()) {
             token = "0";

@@ -5,7 +5,7 @@ skinparam ArrowColor #555555
 skinparam roundcorner 8
 left to right direction
 
-package "app_microros_node" #F8F8FF {
+package "astro_mcu_software" #F8F8FF {
   component "node_main.cpp\nBootstrap + wiring" as Main
   component "NodeCallbacks" as Cb
   component "WifiHandler" as Wifi

@@ -3,9 +3,6 @@
 
 Typical usage
 ─────────────
-# Build and deploy to Pi (first time or after changing code):
-    ./build_and_deploy_pi4.py --pi ubuntu@192.168.1.120 --first-run
-
 # Build only, no deploy:
   ./build_and_deploy_pi4.py --skip-deploy
 
@@ -21,19 +18,17 @@ Typical usage
 # Build only specific packages:
   ./build_and_deploy_pi4.py --packages-select astro_sensor_publisher --skip-deploy
 
-# Fast daily build + deploy (skip rosdep dependency install):
-    ./build_and_deploy_pi4.py --pi ubuntu@192.168.1.120
+# The Pi deployment itself is handled by ros2/Makefile, which starts the
+# Noble/Jazzy container on the Ubuntu 22.04 Pi.
 """
 
 import argparse
 import os
-import re
 import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -120,8 +115,8 @@ def find_workspace_root(start: Path) -> Path:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Cross-compile ROS 2 workspace for Raspberry Pi 4 (ARM64) "
-        "and optionally deploy.",
+        description="Build the ROS 2 workspace for Raspberry Pi 4 (ARM64); "
+        "deployment is handled by ros2/Makefile.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
@@ -131,18 +126,13 @@ def parse_args() -> argparse.Namespace:
         "--pi",
         dest="pi_target",
         default=os.environ.get("PI_TARGET", ""),
-        help="SSH target for your Pi, e.g. ubuntu@192.168.1.120  [env: PI_TARGET]",
-    )
-    p.add_argument(
-        "--pi-dir",
-        default=os.environ.get("PI_DIR", "~/astro/ros2_ws"),
-        help="Remote workspace path on the Pi  [env: PI_DIR]",
+        help="Deprecated deployment option; use 'make -C ros2 deploy' instead.",
     )
 
     # ROS / Docker
     p.add_argument(
         "--ros-distro",
-        default=os.environ.get("ROS_DISTRO", "humble"),
+        default=os.environ.get("ROS_DISTRO", "jazzy"),
         help="ROS distro to build for  [env: ROS_DISTRO]",
     )
     p.add_argument(
@@ -224,6 +214,14 @@ def main() -> int:
     # Convenience alias.
     if args.first_run:
         args.install_deps = True
+
+    if args.pi_target and not args.skip_deploy:
+        print_error(
+            "Direct rsync deployment is deprecated: the Pi stays on Ubuntu 22.04 "
+            "and must run the Noble/Jazzy container. Use 'make -C ros2 deploy "
+            "PI=<host> PI_USER=<user>' instead."
+        )
+        return 2
 
     script_dir = Path(__file__).resolve().parent
     ws_root = find_workspace_root(script_dir)
@@ -320,10 +318,7 @@ def main() -> int:
 
     # Keys to skip during rosdep install:
     #   micro_ros_agent   – built separately for Zephyr, not in rosdep index
-    #   librealsense2     – installed from Intel's apt repo in the Dockerfile;
-    #                       rosdep maps this to ros-humble-librealsense2 which
-    #                       does not exist as an apt package
-    rosdep_skip_keys = "micro_ros_agent librealsense2"
+    rosdep_skip_keys = "micro_ros_agent"
 
     colcon_cmd: list[str] = [
         "colcon",
@@ -446,60 +441,12 @@ def main() -> int:
         print_success(f"Build output: {ws_root / args.install_base}")
         return 0
 
-    # Guard against user/path mismatch in --pi and --pi-dir.
-    if "@" in args.pi_target and args.pi_dir.startswith("/home/"):
-        remote_user = args.pi_target.split("@", 1)[0]
-        m = re.match(r"^/home/([^/]+)", args.pi_dir)
-        if m and m.group(1) != remote_user:
-            print_error(
-                f"Path mismatch: --pi user is '{remote_user}' "
-                f"but --pi-dir is under '/home/{m.group(1)}'.\n"
-                f"Did you mean --pi-dir /home/{remote_user}/ros2_ws ?"
-            )
-            return 1
-
-    print_success(
-        f"[4/4] Syncing install tree → {args.pi_target}:{args.pi_dir}/install …"
+    print_error(
+        "Direct rsync deployment is deprecated: the Pi stays on Ubuntu 22.04 "
+        "and must run the Noble/Jazzy container. Use 'make -C ros2 deploy "
+        "PI=<host> PI_USER=<user>' instead."
     )
-    run(
-        [
-            "rsync",
-            "-az",
-            "--mkpath",
-            "--delete",
-            f"{ws_root / args.install_base}/",
-            f"{args.pi_target}:{args.pi_dir}/install/",
-        ]
-    )
-
-    # Sync runtime assets (launch files, configs, params, etc.) from src.
-    print_success(
-        "      Syncing runtime assets (launch / config / params / rviz / urdf / meshes) …"
-    )
-    run(
-        [
-            "rsync",
-            "-az",
-            "--mkpath",
-            "--prune-empty-dirs",
-            "--include=*/",
-            "--include=launch/***",
-            "--include=config/***",
-            "--include=params/***",
-            "--include=rviz/***",
-            "--include=urdf/***",
-            "--include=meshes/***",
-            "--exclude=*",
-            f"{ws_root}/src/",
-            f"{args.pi_target}:{args.pi_dir}/src/",
-        ]
-    )
-
-    print_success("Done.  Run on Pi:")
-    print_success(f"  source /opt/ros/{args.ros_distro}/setup.bash")
-    print_success(f"  source {args.pi_dir}/install/setup.bash")
-    print_success("  ros2 launch <package> <launch_file>.launch.py")
-    return 0
+    return 2
 
 
 if __name__ == "__main__":

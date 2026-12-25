@@ -15,15 +15,15 @@
  *   along with astro project.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <iomanip>
 #include <sensor_msgs/msg/nav_sat_fix.h>
 #include <sensor_msgs/msg/nav_sat_status.h>
+
+#include <iomanip>
 #include <sstream>
 #include <string>
 #include <vector>
 class gnss_parser {
-
-  public:
+   public:
     sensor_msgs__msg__NavSatFix parseGGA(const std::vector<std::string> &tokens);
     std::vector<std::string> split(const std::string &str, char delimiter);
     sensor_msgs__msg__NavSatFix packData(const double &latitude, const char lat, const double &longitude,

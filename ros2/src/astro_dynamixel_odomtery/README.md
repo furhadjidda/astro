@@ -28,6 +28,9 @@ Controls two Dynamixel servos (left ID=1, right ID=2) via the Dynamixel SDK over
 |-----------|---------|-------------|
 | `wheels.separation` | `0.287` | Distance between wheels in meters |
 | `wheels.radius` | `0.033` | Wheel radius in meters |
+| `enable_diagnostics` | `true` | Poll and publish motor diagnostics |
+| `diagnostics.temperature_warn_c` | `-1.0` | Temperature warning threshold; `-1` disables |
+| `diagnostics.load_warn_percent` | `-1.0` | Absolute reported-load warning threshold; `-1` disables |
 
 Both values are set at startup and must be finite and positive. The supplied model files use a
 separation of 0.160 m for Burger and 0.287 m for Waffle and Waffle Pi;
@@ -44,3 +47,19 @@ ros2 run astro_dynamixel_odometry astro_ros_odometry --ros-args \
 The other entries in the model files are not used by this node. Motor IDs,
 encoder resolution, velocity units, and communication settings are currently
 fixed for the XL430/U2D2 setup and must match the hardware.
+
+### Motor diagnostics
+
+The existing driver owns the serial port and publishes left and right statuses
+to `/diagnostics`. It reads XL430 control and telemetry registers in alternating
+steps every 0.5 seconds, so each register block is refreshed every 2 seconds.
+Values include torque enabled, hardware error bits, reported load, velocity,
+voltage and temperature, plus read failures and ages. The XL430 load is an
+estimate, not a measured torque. Missing or stale readings are not reported as
+healthy. Thresholds are disabled until configured; hardware errors, failed
+reads and disabled torque are reported independently of thresholds.
+
+Diagnostic reads share the same serial executor as motor control and have not
+been verified on your hardware. Lift or secure the wheels before testing and
+verify that telemetry polling does not interfere with commands or odometry.
+Diagnostics are not a safety stop.

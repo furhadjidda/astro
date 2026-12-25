@@ -1,5 +1,6 @@
-from setuptools import find_packages
-from setuptools import setup
+from glob import glob
+
+from setuptools import find_packages, setup
 
 package_name = "astro_sensor"
 
@@ -10,6 +11,7 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
+        ("share/" + package_name + "/config", glob("config/*.yaml")),
     ],
     install_requires=[
         "setuptools",
@@ -20,6 +22,9 @@ setup(
     ),
     license="Apache License, Version 2.0",
     entry_points={
-        "console_scripts": ["astro_sensor = astro_sensor.script.astro_sensor:main"],
+        "console_scripts": [
+            "astro_sensor = astro_sensor.script.astro_sensor:main",
+            "astro_diagnostics = astro_sensor.script.diagnostics:main",
+        ],
     },
 )

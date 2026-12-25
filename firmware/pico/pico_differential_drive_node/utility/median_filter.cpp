@@ -30,7 +30,6 @@ median_filter::median_filter(int filter_size) {
 }
 
 void median_filter::setSize(int filter_size) {
-
     float *tmpBuffer = new float[filter_size];
     memcpy(tmpBuffer, mBuffer, mFilterSize * sizeof(float));
     // Saving new filter size
@@ -45,8 +44,7 @@ void median_filter::setSize(int filter_size) {
 int median_filter::getSize() { return mFilterSize; }
 
 int floatCompare(const void *a, const void *b) {
-    if (*(const float *)a < *(const float *)b)
-        return -1;
+    if (*(const float *)a < *(const float *)b) return -1;
     return *(const float *)a > *(const float *)b;
 }
 
@@ -85,6 +83,6 @@ float median_filter::out() {
         median = sorted_buffer[mCurrentFilterSize / 2];
     }
 
-    delete[] sorted_buffer; // Clean up dynamic memory
+    delete[] sorted_buffer;  // Clean up dynamic memory
     return median;
 }

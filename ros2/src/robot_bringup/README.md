@@ -26,6 +26,15 @@ to use 115200 baud and the lidar's typical scan mode:
 ros2 launch robot_bringup robot_base.launch.py lidar_model:=a1
 ```
 
+### RealSense D455 camera
+
+Native bringup enables the existing D455 RGB feed by default (640x480 at 15 FPS,
+depth and IMU disabled). Docker deployment defaults it off; enable it for either
+Burger or Waffle with `make deploy ... ENABLE_REALSENSE=true`, or use the WebUI's
+**Enable RealSense D455** checkbox and **Build & deploy**.
+No separate image is needed: the runtime image already contains the driver.
+See the [deployment guide](../../README.md) for firmware and overlay workflows.
+
 ### OAK-D Lite camera
 
 Enable the OAK camera in place of RealSense for a normal RGB feed:
@@ -83,6 +92,10 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 | `oak_cam_pos_x/y/z` | `0.0` | Measured mounting translation in metres |
 | `oak_cam_roll/pitch/yaw` | `0.0` | Measured mounting rotation in radians |
 | `enable_dynamixel` | `true` | Start Dynamixel servo driver with odometry |
+| `enable_diagnostics` | `true` | Monitor host, sensor streams, firmware and Dynamixel |
+| `diagnostics_config` | `astro_sensor/config/diagnostics.yaml` | Sensor and host diagnostics parameters |
+| `diagnostics_disk_path` | `/` | Filesystem path for disk usage; Compose uses `/host/root` |
+| `enable_foxglove` | `false` | Start Foxglove bridge on `127.0.0.1:8765` |
 | `microros_transport` | `serial` | micro-ROS transport: `serial` or `udp` |
 | `microros_dev` | `/dev/ttyACM0` | Serial device for micro-ROS agent |
 | `microros_udp_port` | `8888` | UDP port (when transport=udp) |
@@ -96,6 +109,8 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 - `robot_state_publisher` + `joint_state_publisher` — URDF-based TF tree
 - `realsense2_camera` — Intel RealSense D455 (when enabled)
 - `depthai_ros_driver_v3` — OAK-D Lite RGB or RGBD camera (when enabled)
+- `foxglove_bridge` — Foxglove WebSocket bridge (when enabled)
 - `ros_time_publisher` — 1 kHz clock for micro-ROS sync
 - `astro_sensor` — Sensor timestamp synchronization
+- `astro_diagnostics` — Standard host, sensor and source-health diagnostics
 - Static TF publishers: `base_link → base_footprint`, `imu_link`, `laser`, `camera_link`

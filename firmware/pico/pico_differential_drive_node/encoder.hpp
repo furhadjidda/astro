@@ -21,7 +21,7 @@
 #include "common.hpp"
 
 class Encoder {
-  public:
+   public:
     Encoder();
 
     void SetEncoderPins(MotorId aMotor, uint8_t aEncoderPinA, uint8_t aEncoderPinB);
@@ -37,7 +37,7 @@ class Encoder {
     void IsrLeftCounterDirection();
     void IsrRightCounterDirection();
 
-  private:
+   private:
     volatile int mMotorInc = 0;
     int mDirection;
     int mResolution{ppr};

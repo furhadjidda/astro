@@ -53,6 +53,9 @@ ros2 run tf2_ros static_transform_publisher 0 0 0 0 0 0 map imu_frame
 
 ### Launching lidar standalone
 
+Source a ROS 2 environment containing `sllidar_ros2` first, and connect the
+lidar to the machine running the command.
+
 ```bash
 ros2 launch sllidar_ros2 view_sllidar_a1_launch.py scan_mode:=Standard
 ```

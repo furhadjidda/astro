@@ -134,4 +134,7 @@ __pycache__/
 # Tool-generated local configs (contain local IPs / paths)
 # ==============================================================================
 tools/scp_transfer_settings.json
+tools/astro_web/profiles.json
 local.conf
+
+**/agents/**

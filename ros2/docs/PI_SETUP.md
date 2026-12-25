@@ -56,7 +56,7 @@ make ship PI=pi.local PI_USER=ubuntu
 Then, on the **Pi host**:
 
 ```bash
-IMAGE=astro:humble-arm64  # use the image tag transferred to this Pi
+IMAGE=astro:jazzy-arm64  # use the image tag transferred to this Pi
 rules_dir="$(mktemp -d)"
 container="$(docker create --platform linux/arm64 "$IMAGE")"
 docker cp "$container:/usr/share/astro/udev/." "$rules_dir/"
@@ -172,25 +172,25 @@ local build is:
 docker buildx build --platform linux/arm64 --load -f DockerFile \
   --build-context udev-rules=../config/udev \
   --build-arg BUILD_JOBS=2 --build-arg PARALLEL_WORKERS=2 \
-  -t astro:humble-arm64 .
+  -t astro:jazzy-arm64 .
 ```
 
-Base image digests and the librealsense version are pinned, but external Git
-sources follow branches. A clean fetch can pick up new commits, so builds are
-not fully reproducible; ROS/Ubuntu apt packages, rosdep rules and some upstream
-build downloads are also not snapshot pinned. The external fetch and colcon
-layers and BuildKit ccache are reused when local packages change. To fetch
-current branch heads deliberately, rebuild the fetch stage on the desktop:
+The RealSense SDK and ROS driver are installed from the Jazzy ARM64 package
+repositories. ROS/Ubuntu apt packages, rosdep rules and some upstream build
+downloads are not snapshot pinned, so builds are not fully reproducible. The
+external fetch and colcon layers and BuildKit ccache are reused when local
+packages change. To fetch current external branch heads deliberately, rebuild
+the fetch stage on the desktop:
 
 ```bash
 docker buildx build --platform linux/arm64 --load -f DockerFile \
   --build-context udev-rules=../config/udev \
-  --no-cache-filter fetch -t astro:humble-arm64 .
+  --no-cache-filter fetch -t astro:jazzy-arm64 .
 ```
 
 Use the same image tag and build arguments you normally use. A normal
 `make build` can reuse cached external sources even if a branch has advanced.
-The DepthAI Humble apt packages require compiler and CMake packages even at
+The DepthAI Jazzy apt packages require compiler and CMake packages even at
 runtime; they remain installed to keep apt dependencies consistent, but no
 compilation runs on the Pi.
 
@@ -208,7 +208,7 @@ make shell PI=pi.local PI_USER=ubuntu
 In that container shell:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 pkg list | grep -E 'robot_bringup|dynamixel|sllidar|realsense|depthai|micro_ros_agent'
 rs-enumerate-devices

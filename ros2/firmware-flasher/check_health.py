@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Wait for the expected firmware identity over micro-ROS."""
 
+import os
+import re
 import sys
 import time
 
@@ -12,6 +14,11 @@ from std_msgs.msg import String
 
 def main() -> int:
     expected = sys.argv[1]
+    namespace = os.environ.get("ASTRO_ROBOT_NAMESPACE", "robot1")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", namespace):
+        print("Invalid ASTRO_ROBOT_NAMESPACE", file=sys.stderr)
+        return 1
+    topic = f"/{namespace}/astro/firmware_build_id"
     rclpy.init()
     node = Node("astro_firmware_deploy_check")
     matched = False
@@ -21,9 +28,7 @@ def main() -> int:
         if message.data == expected:
             matched = True
 
-    subscription = node.create_subscription(
-        String, "/astro/firmware_build_id", received, 10
-    )
+    subscription = node.create_subscription(String, topic, received, 10)
     deadline = time.monotonic() + 180
     try:
         while not matched and time.monotonic() < deadline:
@@ -32,7 +37,8 @@ def main() -> int:
             )
         if not matched:
             print(
-                f"Timed out waiting for firmware build ID {expected}", file=sys.stderr
+                f"Timed out waiting for firmware build ID {expected} on {topic}",
+                file=sys.stderr,
             )
             return 1
         return 0

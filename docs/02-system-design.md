@@ -34,8 +34,8 @@ flowchart LR
 | Setting | Burger | Waffle |
 |---|---|---|
 | URDF | `astro_robot_description/urdf/burger.urdf` | `astro_robot_description/urdf/waffle.urdf` |
-| Drive | DC motors via Pico differential-drive node | DYNAMIXEL XL430-W250-T |
-| Odometry source | Encoder ticks | Dynamixel position feedback |
+| Example drive | DC motors with Pico, or a separately configured Dynamixel drive | DYNAMIXEL XL430-W250-T |
+| Example odometry source | Encoder ticks or Dynamixel position feedback | Dynamixel position feedback |
 | Wheel separation | 0.160 m | 0.287 m |
 | Wheel radius | 0.033 m | 0.033 m |
 
@@ -51,6 +51,10 @@ Docker deployment:
 ```bash
 make -C ros2 deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=burger
 ```
+
+The model does not detect or select a motor controller: Dynamixel is enabled by
+default for both models. See [Robot models](robot-models.md) before deploying
+different hardware.
 
 LiDAR model selection is independent of the robot model:
 
@@ -81,9 +85,9 @@ visualizations.
 
 | Interface | Direction | Purpose |
 |---|---|---|
-| `/cmd_vel` | Consumer: Pico/Dynamixel drive | Differential-drive velocity command |
-| `/odom` | Producer: encoder/Dynamixel | Robot odometry |
-| `/scan` | Producer: RPLidar | Laser scan |
+| `/robot1/cmd_vel` | Consumer: namespaced drive | Differential-drive velocity command |
+| `/robot1/odom` | Producer: encoder/Dynamixel | Robot odometry |
+| `/robot1/scan` | Producer: RPLidar | Laser scan |
 | `/imu/data` or IMU package topic | Producer: microcontroller/camera pipeline | Orientation and angular/linear rates |
 | `/camera/*` | Producer: RealSense/DepthAI | RGB and depth data |
 | `/tf`, `/tf_static` | Broadcasters and consumers | Coordinate transforms |
@@ -93,9 +97,11 @@ Always verify actual topic names with:
 ```bash
 ros2 node list
 ros2 topic list
-ros2 topic info -v /odom
-ros2 topic info -v /scan
+ros2 topic info -v /robot1/odom
+ros2 topic info -v /robot1/scan
 ```
+
+Replace `robot1` with the configured namespace.
 
 ## ROS middleware and domains
 
@@ -141,4 +147,3 @@ messages.
 
 Continue with [Pi Deployment Troubleshooting](../ros2/docs/TROUBLESHOOTING.md)
 or go to [Part 3: Working with Nodes](03-node-reference.md).
-

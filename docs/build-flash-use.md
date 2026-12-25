@@ -39,13 +39,13 @@ Before the first firmware build, create the ignored local Zephyr
 configuration:
 
 ```bash
-test -e firmware/zephyr/app_microros_node/local.conf || \
-  cp firmware/zephyr/app_microros_node/local.conf.example \
-     firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/astro_mcu_software/local.conf || \
+  cp firmware/zephyr/astro_mcu_software/local.conf.example \
+     firmware/zephyr/astro_mcu_software/local.conf
 ```
 
 Set the Pi IPv4 address reachable by the board, UDP port `8888`, Wi-Fi SSID,
-and Wi-Fi password in `firmware/zephyr/app_microros_node/local.conf`:
+and Wi-Fi password in `firmware/zephyr/astro_mcu_software/local.conf`:
 
 ```ini
 CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
@@ -57,7 +57,7 @@ CONFIG_MICROROS_WIFI_PASSWORD="<WIFI_PASSWORD>"
 Verify the file is git-ignored:
 
 ```bash
-git check-ignore -v firmware/zephyr/app_microros_node/local.conf
+git check-ignore -v firmware/zephyr/astro_mcu_software/local.conf
 ```
 
 Run repository commands from the repository root unless stated otherwise.
@@ -76,7 +76,7 @@ export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
 export ZEPHYR_SDK_INSTALL_DIR="$HOME/zephyr-sdk-1.0.1"
 just zephyr-init
 python -m pip install "setuptools<80"
-just zephyr app_microros_node rak
+just zephyr astro_mcu_software rak
 just zephyr app_sensor_node feather
 just zephyr-examples rak
 ```
@@ -89,7 +89,7 @@ just zephyr-examples rak
 Configure the Pi's reachable IP before building UDP firmware:
 
 ```ini
-# firmware/zephyr/app_microros_node/local.conf
+# firmware/zephyr/astro_mcu_software/local.conf
 CONFIG_MICROROS_AGENT_IP="<PI_IPV4_ADDRESS>"
 CONFIG_MICROROS_AGENT_PORT="8888"
 ```
@@ -106,7 +106,7 @@ just pico-test
 ### ROS 2 workspace
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 just ros2-deps
 just ros2
 source ros2/install/setup.bash
@@ -156,11 +156,15 @@ west flash --esp-device /dev/<device-symlink> --build-dir build/<app>
 ```bash
 cd ros2
 make setup-buildx
-make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle
+make build-dependencies BUILDER=default
+make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle BUILDER=default
 ```
 
-Use `ROBOT_MODEL=burger` for the DC-motor robot. The ARM64 image is built on
-the host and transferred over SSH. The Pi does not compile the workspace.
+Build the dependency image once, or pull the published image as described in
+[ROS 2 development](../ros2/README.md#build-and-test-on-the-host). The ARM64
+image is built on the host and transferred over SSH. The Pi does not compile
+the workspace. For Burger and non-Dynamixel drives, check
+[Robot models](robot-models.md) before deploying.
 
 To build Zephyr and flash through the Pi USB port:
 
@@ -195,13 +199,15 @@ make -C ros2 shell PI=pi.local PI_USER=ubuntu
 Inside the Pi container:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ros2 topic list
-timeout 15s ros2 topic echo --once --qos-reliability best_effort /odom
-timeout 15s ros2 topic echo --once --qos-reliability best_effort /scan
+timeout 15s ros2 topic echo --once --qos-reliability best_effort /robot1/odom
+timeout 15s ros2 topic echo --once --qos-reliability best_effort /robot1/scan
 ```
+
+Replace `robot1` with the configured namespace.
 
 ## Container access and control
 
@@ -230,7 +236,7 @@ docker compose -p astro -f docker-compose.yml ps -a
 Inside the container:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ros2 node list
 ps -eo pid,ppid,stat,cmd | grep -E '[m]icro_ros_agent|[s]llidar_node|[a]stro_ros_odometry'
@@ -254,7 +260,7 @@ Hold BOOTSEL while connecting the board, then copy the `.uf2` file from
 For a running micro-ROS Pico:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source ros2/install/setup.bash
 python3 tools/pico_reboot_and_copy/pico_reboot_and_copy.py firmware/pico/build_pico2_w
 ```

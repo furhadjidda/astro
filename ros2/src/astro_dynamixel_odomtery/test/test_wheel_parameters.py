@@ -1,9 +1,9 @@
 import os
 import subprocess
 
-from ament_index_python.packages import get_package_prefix, get_package_share_directory
 import pytest
 import rclpy
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from rclpy.node import Node
 
 
@@ -47,4 +47,25 @@ def test_invalid_geometry_is_rejected_before_hardware_access(parameter, value):
     )
     assert result.returncode != 0
     assert "Wheel separation and radius must be finite and positive" in result.stderr
+    assert "Failed to open the port" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "parameter", ["diagnostics.temperature_warn_c", "diagnostics.load_warn_percent"]
+)
+def test_invalid_motor_warning_is_rejected_before_hardware_access(parameter):
+    executable = os.path.join(
+        get_package_prefix("astro_dynamixel_odometry"),
+        "lib",
+        "astro_dynamixel_odometry",
+        "astro_ros_odometry",
+    )
+    result = subprocess.run(
+        [executable, "--ros-args", "-p", f"{parameter}:=-2.0"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode != 0
+    assert "Motor warning thresholds must be non-negative or -1" in result.stderr
     assert "Failed to open the port" not in result.stderr

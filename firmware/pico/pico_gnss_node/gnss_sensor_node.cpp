@@ -15,13 +15,6 @@
  *   along with astro project.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "gnss_parser.hpp"
-#include "hardware/i2c.h"
-#include "pico/cyw43_arch.h"
-#include "pico/stdlib.h"
-#include "pico_uart_transports.h"
-#include <Adafruit_GPS.hpp>
-#include <memory>
 #include <rclc/executor.h>
 #include <rclc/rclc.h>
 #include <rmw_microros/rmw_microros.h>
@@ -29,7 +22,16 @@
 #include <sensor_msgs/msg/nav_sat_fix.h>
 #include <sensor_msgs/msg/nav_sat_status.h>
 #include <std_msgs/msg/string.h>
+
+#include <Adafruit_GPS.hpp>
+#include <memory>
 #include <string>
+
+#include "gnss_parser.hpp"
+#include "hardware/i2c.h"
+#include "pico/cyw43_arch.h"
+#include "pico/stdlib.h"
+#include "pico_uart_transports.h"
 
 // ROS Publishers
 rcl_publisher_t publisher;

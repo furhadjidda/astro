@@ -4,10 +4,13 @@ set -euo pipefail
 remote_dir="$1"
 export IMAGE="$2" ROS_DOMAIN_ID="$3" RMW_IMPLEMENTATION="$4" ASTRO_ROBOT_MODEL="$5"
 export MICROROS_TRANSPORT="$6" MICROROS_UDP_PORT="$7"
+export ASTRO_ROBOT_NAMESPACE="${13}"
 expected_image="$8"
 expected_compose="$9"
 mode="${10}"
 export ENABLE_OAK="${11}" OAK_CAMERA_MODE="${12}"
+export ENABLE_FOXGLOVE="${14}"
+export ENABLE_REALSENSE="${15}"
 compose=(docker compose --project-name astro --file "$remote_dir/docker-compose.yml")
 
 exec 9>"$HOME/.astro-deploy.lock"

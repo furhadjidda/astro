@@ -22,7 +22,6 @@
 motor_control motor;
 
 void setup() {
-
     motor.Init();
     stdio_init_all();
 }

@@ -10,4 +10,3 @@
     # > 0.3 → Fast response, can be noisy.
     # Higher gain reduces lag but increases noise
     gain: 0.01
-

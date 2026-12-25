@@ -3,7 +3,7 @@
 ## Overview
 
 Astro is a TurtleBot3-based differential-drive robot built around a
-**Raspberry Pi 4** running ROS 2 Humble. Low-level sensor and motor I/O run
+**Raspberry Pi 4** running ROS 2 Jazzy. Low-level sensor and motor I/O run
 primarily on **Zephyr ESP32-S3 boards**; Pico/FreeRTOS firmware is available as
 an alternative. Both communicate with the Pi over micro-ROS.
 
@@ -104,14 +104,17 @@ astro/
 
 | Config | Motors | Controller | Odometry |
 |---|---|---|---|
-| Burger | DC motors with encoders | Pico or Waveshare drive | Encoder ticks |
+| Burger | DC motors with encoders or Dynamixel | Depends on configured drive | Encoder ticks or Dynamixel feedback |
 | Waffle | DYNAMIXEL XL430-W250-T | U2D2 | Dynamixel feedback |
+
+Model selection alone does not choose the drive controller. See
+[Robot models](robot-models.md).
 
 ## Build Targets
 
 | Target | Command | Output |
 |---|---|---|
-| Zephyr app | `just zephyr app_microros_node rak` | Flashable ESP32-S3 image |
+| Zephyr app | `just zephyr astro_mcu_software rak` | Flashable ESP32-S3 image |
 | Pico firmware | `just pico pico2_w` | `.uf2` file |
 | ROS 2 host build | `just ros2` | Native install tree |
 | Pi ARM64 image | `make -C ros2 build` | Docker image |

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 
-import pyudev
-import subprocess
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
+
+import pyudev
 
 UDEV_SETTLE_DELAY_SEC = 0.5
 DEDUPE_WINDOW_SEC = 3.0

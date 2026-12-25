@@ -26,8 +26,7 @@
 using namespace pca9685;
 
 class motor_control {
-
-  public:
+   public:
     motor_control();
     void Init();
     void MotorRun(MotorId aMotorId, MotorDirection aDirection, uint8_t aSpeed);
@@ -40,7 +39,7 @@ class motor_control {
 
     int GetMotorDirection(MotorId aMotorId);
 
-  private:
+   private:
     // @todo this needs to be added to the macros
     Pca9685Core mPwm{i2c0, 20, 21, 0x40};
     Motor mMotor[MotorId::MaxMotorValue];

@@ -59,12 +59,12 @@ git submodule update --init --recursive
 Create the private Zephyr configuration:
 
 ```bash
-test -e firmware/zephyr/app_microros_node/local.conf || \
-  cp firmware/zephyr/app_microros_node/local.conf.example \
-     firmware/zephyr/app_microros_node/local.conf
+test -e firmware/zephyr/astro_mcu_software/local.conf || \
+  cp firmware/zephyr/astro_mcu_software/local.conf.example \
+     firmware/zephyr/astro_mcu_software/local.conf
 ```
 
-Edit `firmware/zephyr/app_microros_node/local.conf`:
+Edit `firmware/zephyr/astro_mcu_software/local.conf`:
 
 ```ini
 CONFIG_MICROROS_AGENT_IP="<PI_IPV4_REACHABLE_FROM_BOARD>"
@@ -76,7 +76,7 @@ CONFIG_MICROROS_WIFI_PASSWORD="<WIFI_PASSWORD>"
 Confirm it is ignored and never commit it:
 
 ```bash
-git check-ignore -v firmware/zephyr/app_microros_node/local.conf
+git check-ignore -v firmware/zephyr/astro_mcu_software/local.conf
 ```
 
 Before installing udev rules, inspect hardware serial numbers:
@@ -108,7 +108,7 @@ Run from the repository root:
 ```bash
 just zephyr-init
 python -m pip install "setuptools<80"
-just zephyr app_microros_node rak
+just zephyr astro_mcu_software rak
 just zephyr app_sensor_node rak
 just zephyr app_sensor_node feather
 just zephyr-examples rak
@@ -152,7 +152,7 @@ firmware/pico/build_pico2_w/*.uf2
 For a running micro-ROS Pico:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source ros2/install/setup.bash
 python3 tools/pico_reboot_and_copy/pico_reboot_and_copy.py \
   firmware/pico/build_pico2_w
@@ -161,7 +161,7 @@ python3 tools/pico_reboot_and_copy/pico_reboot_and_copy.py \
 ## 🟦 Native ROS 2 build and test
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 just ros2-deps
 just ros2
 source ros2/install/setup.bash
@@ -236,7 +236,7 @@ docker info
 docker compose version
 uname -m
 ls -l /dev/dynamixel /dev/dynamixel_u2d2 /dev/rplidar \
-  /dev/rak_wireless_esp32s3 /dev/ttyACM0
+  /dev/rak_19001_esp32s3 /dev/ttyACM0
 ls -l /dev/serial/by-id/
 df -h
 ip -4 -br addr
@@ -270,7 +270,7 @@ ssh "$PI_USER@$PI_HOST" \
 Every interactive shell must source ROS and the workspace:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source /ws/install/setup.bash
 ```
 
@@ -280,10 +280,10 @@ Inspect nodes, topics, processes, and TF:
 ros2 node list
 ros2 topic list
 ros2 topic list -t
-ros2 topic info -v /odom
-ros2 topic info -v /scan
+ros2 topic info -v /robot1/odom
+ros2 topic info -v /robot1/scan
 ros2 run tf2_tools view_frames
-ros2 run tf2_ros tf2_echo odom base_link
+ros2 run tf2_ros tf2_echo robot1/odom robot1/base_link
 ps -eo pid,ppid,stat,cmd |
   grep -E '[m]icro_ros_agent|[s]llidar_node|[a]stro_ros_odometry|[r]obot_state_publisher'
 ```
@@ -292,9 +292,9 @@ Read live data:
 
 ```bash
 timeout 15s ros2 topic echo --once \
-  --qos-reliability best_effort /odom
+  --qos-reliability best_effort /robot1/odom
 timeout 15s ros2 topic echo --once \
-  --qos-reliability best_effort /scan
+  --qos-reliability best_effort /robot1/scan
 ```
 
 ## 🟨 Common robot operations
@@ -306,14 +306,15 @@ ros2 launch robot_bringup robot_base.launch.py \
   enable_realsense:=false \
   enable_dynamixel:=true
 
-ros2 launch astro_slam slam.launch.py
+ros2 launch astro_slam astro_slam.launch.py
 ros2 launch astro_navigation2 navigation2.launch.py
 ros2 run astro_teleop teleop_keyboard
-ros2 launch foxglove_bridge foxglove_bridge_launch.xml
 ```
 
 The Docker container starts `robot_base.launch.py` automatically. Do not launch
 a duplicate bringup while the container service is already running.
+Replace `robot1` with the deployed namespace. For Foxglove setup, see
+[Foxglove](foxglove.md).
 
 ## 🟥 Stop or restart individual nodes
 

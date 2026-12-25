@@ -1,6 +1,7 @@
 # ROS 2 Packages
 
-ROS 2 Humble packages that run on the Raspberry Pi 4 (or development host).
+ROS 2 Jazzy packages that run in the Noble container on the Raspberry Pi 4
+or in the Ubuntu 24.04 host development environment.
 
 ## Packages
 
@@ -27,18 +28,18 @@ Defined in `ros2/astro.repos` and pulled via `vcs import`:
 
 | Package | Source | Sensor |
 |---------|--------|--------|
-| DynamixelSDK | ROBOTIS-GIT (humble branch) | DYNAMIXEL XL430-W250-T |
-| realsense-ros | IntelRealSense (r/4.56.4) | Intel RealSense D455 |
-| sllidar_ros2 | Slamtec (main) | RPLidar A1M8 / C1 |
+| DynamixelSDK | ROBOTIS-GIT (jazzy branch) | DYNAMIXEL XL430-W250-T |
+| realsense-ros | IntelRealSense (r/4.56.4, Jazzy-compatible) | Intel RealSense D455 |
+| sllidar_ros2 | Slamtec (main, Jazzy-compatible) | RPLidar A1M8 / C1 |
 
-DepthAI ROS (`ros-humble-depthai-ros-v3`) is installed from apt.
+DepthAI ROS (`ros-jazzy-depthai-ros-v3`) is installed from apt.
 
 ## Building
 
 ### Native build (on Pi4 or host)
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 just ros2-deps
 just ros2
 source ros2/install/setup.bash
@@ -47,7 +48,7 @@ source ros2/install/setup.bash
 ### Cross-compile for Pi4 (from x86 host)
 
 ```bash
-just ros2-pi4 ubuntu@<PI_IP> --first-run
+make -C ros2 deploy PI=<PI_IP> PI_USER=ubuntu ROBOT_MODEL=waffle
 ```
 
 See [ros2/deploy/README.md](../ros2/deploy/README.md) for Docker + QEMU setup details.
@@ -89,9 +90,9 @@ ros2 launch astro_cartographer cartographer.launch.py
 # Navigation
 ros2 launch astro_navigation2 navigation2.launch.py
 
-# GNSS visualization
-ros2 launch foxglove_bridge foxglove_bridge_launch.xml
 ```
+
+For Foxglove installation and connection, see [Foxglove](foxglove.md).
 
 ## Host ↔ Pi4 Network Setup
 
@@ -99,7 +100,7 @@ Install Cyclone DDS on the development host and any Pi host running ROS nodes
 outside the Astro container:
 
 ```bash
-sudo apt install ros-humble-rmw-cyclonedds-cpp
+sudo apt install ros-jazzy-rmw-cyclonedds-cpp
 ```
 
 Both machines must be on the same network and share ROS domain settings:

@@ -9,6 +9,9 @@ export ROS_DOMAIN_ID="$5" RMW_IMPLEMENTATION="$6" ASTRO_ROBOT_MODEL="$7"
 export MICROROS_TRANSPORT=udp MICROROS_UDP_PORT="$8"
 device="$9"
 export ENABLE_OAK="${10}" OAK_CAMERA_MODE="${11}"
+export ASTRO_ROBOT_NAMESPACE="${12}"
+export ENABLE_FOXGLOVE="${13}"
+export ENABLE_REALSENSE="${14}"
 compose_file="$remote_dir/docker-compose.yml"
 staged_compose="$remote_dir/docker-compose.$build_id.yml"
 validation_override="$remote_dir/docker-compose.$build_id.validation.yml"
@@ -56,7 +59,7 @@ container="$("${validation_compose[@]}" ps -q ros)"
 [[ -n "$container" ]] || { echo "ROS container did not start." >&2; false; }
 docker exec "$container" bash -c '
     set -e
-    source /opt/ros/humble/setup.bash
+    source /opt/ros/jazzy/setup.bash
     source /ws/install/setup.bash
     timeout 200 python3 /usr/local/lib/astro/check_firmware_health.py "$1"
 ' _ "$build_id"

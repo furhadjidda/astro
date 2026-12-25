@@ -1,13 +1,14 @@
 #!/usr/bin/env python
 import os
-import paramiko
-from paramiko import SSHClient
-from scp import SCPClient
 import sys
-import getopt
+
+import paramiko
 
 # https://pypi.org/project/colorama/
-from colorama import Fore, Back, Style
+from colorama import Fore
+from paramiko import SSHClient
+from scp import SCPClient
+
 # Avaialable formatting constants for colorama
 # Fore: BLACK, RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN, WHITE, RESET.
 # Back: BLACK, RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN, WHITE, RESET.

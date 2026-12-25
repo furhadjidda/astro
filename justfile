@@ -17,15 +17,15 @@
 # Zephyr firmware:
 #   just zephyr app_sensor_node rak        Build for RAK3112
 #   just zephyr app_sensor_node feather    Build for Adafruit Feather
-#   just zephyr-microros-rak               Build + flash app_microros_node for RAK
+#   just zephyr-microros-rak               Build + flash astro_mcu_software for RAK
 #   just zephyr-all                        Build all apps for all boards
 #   just zephyr-init                       Initialize west workspace
 #
 # ROS 2:
 #   just ros2                        Build ROS 2 workspace (native)
 #   just ros2-deps                   Import repos + install rosdep deps
-#   just ros2-pi4                    Cross-compile for Pi4 (Docker)
-#   just ros2-pi4 ubuntu@10.0.0.1   Cross-compile + deploy to Pi4
+#   just ros2-pi4                    Cross-compile for Pi4 (Docker; build-only)
+#   make -C ros2 deploy PI=...       Build and deploy the Jazzy container to Pi4
 #
 # Clean:
 #   just clean                       Clean ALL build artifacts
@@ -50,7 +50,7 @@ ros2_dir     := "ros2"
 pico_sdk     := root / pico_dir / "external/pico-sdk"
 
 # Zephyr apps (excluding app_examples which needs snippet args)
-zephyr_apps  := "app_sensor_node app_microros_node app_bluetooth app_sd_card_fs"
+zephyr_apps  := "app_sensor_node astro_mcu_software app_bluetooth app_sd_card_fs"
 
 # ==============================================================================
 # Default: show help
@@ -146,15 +146,28 @@ zephyr app board: (_zephyr-board-check board)
     #!/usr/bin/env bash
     set -euo pipefail
     eval "$(just _zephyr-board-vars {{ board }})"
+    if [[ "{{ app }}" == astro_mcu_software && "{{ board }}" == rak ]]; then
+        model="${ROBOT_MODEL:-waffle}"
+        case "$model" in
+            burger|waffle) ;;
+            *) echo "Error: ROBOT_MODEL must be 'burger' or 'waffle', got '$model'" >&2; exit 1 ;;
+        esac
+        overlay="boards/rak_wireless_rak3312_${model}.overlay"
+        conf="boards/rak_wireless_rak3312_${model}.conf"
+    fi
+    app_dir="{{ app }}"
+    case "{{ app }}" in
+        app_sensor_node|app_bluetooth|app_sd_card_fs) app_dir="examples/{{ app }}" ;;
+    esac
     cd {{ zephyr_dir }}
     west build -p always \
         -b "${zephyr_board}" \
         -d "build/{{ app }}" \
         --sysbuild \
-        {{ app }} \
+        "${app_dir}" \
         -- -DDTC_OVERLAY_FILE="${overlay}" -DEXTRA_CONF_FILE="${conf}"
 
-# Build app_examples with flash/psram snippets
+# Build examples/app_examples with flash/psram snippets
 [group('zephyr')]
 zephyr-examples board: (_zephyr-board-check board)
     #!/usr/bin/env bash
@@ -166,7 +179,7 @@ zephyr-examples board: (_zephyr-board-check board)
         -d build/app_examples \
         -S "${flash_snippet}" -S "${psram_snippet}" \
         --sysbuild \
-        app_examples \
+        examples/app_examples \
         -- -DDTC_OVERLAY_FILE="${overlay}" -DEXTRA_CONF_FILE="${conf}"
 
 # Build all Zephyr apps for all boards
@@ -183,14 +196,14 @@ zephyr-all:
         just zephyr-examples "${board}"
     done
 
-# Build + flash app_microros_node for RAK (override device: just zephyr-microros-rak /dev/ttyUSB0)
+# Build + flash astro_mcu_software for RAK (override device: just zephyr-microros-rak /dev/ttyUSB0)
 [group('zephyr')]
-zephyr-microros-rak esp_device="/dev/rak_wireless_esp32s3":
+zephyr-microros-rak esp_device="/dev/rak_19001_esp32s3":
     #!/usr/bin/env bash
     set -euo pipefail
-    just zephyr app_microros_node rak
+    just zephyr astro_mcu_software rak
     cd {{ zephyr_dir }}
-    west flash --esp-device "{{ esp_device }}" --build-dir build/app_microros_node/
+    west flash --esp-device "{{ esp_device }}" --build-dir build/astro_mcu_software/
 
 # ==============================================================================
 # ROS 2
@@ -200,26 +213,26 @@ zephyr-microros-rak esp_device="/dev/rak_wireless_esp32s3":
 [group('ros2')]
 ros2-deps:
     cd {{ ros2_dir }} && vcs import . < astro.repos
-    bash -c 'source /opt/ros/humble/setup.bash && cd {{ ros2_dir }} && rosdep install --from-paths src --ignore-src -r -y'
+    bash -c 'source /opt/ros/jazzy/setup.bash && cd {{ ros2_dir }} && rosdep install --from-paths src --ignore-src -r -y'
 
 # Build ROS 2 workspace (native)
 [group('ros2')]
 ros2:
     bash -c 'cd {{ ros2_dir }} && colcon build --event-handlers console_direct+'
 
-# Cross-compile ROS 2 for Pi4 (optionally deploy: just ros2-pi4 ubuntu@<ip>)
+# Cross-compile ROS 2 for Pi4 (build-only; deployment uses `make deploy`).
 # Extra flags are forwarded to build_and_deploy_pi4.py, e.g.:
-#   just ros2-pi4 '' --rebuild-image --first-run
+#   just ros2-pi4 --rebuild-image --first-run
 [group('ros2')]
 ros2-pi4 pi="" *FLAGS="":
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{ ros2_dir }}
     if [[ -n "{{ pi }}" ]]; then
-        python3 deploy/build_and_deploy_pi4.py --pi "{{ pi }}" {{ FLAGS }}
-    else
-        python3 deploy/build_and_deploy_pi4.py --skip-deploy {{ FLAGS }}
+        echo "Pi deployment is handled by: make -C ros2 deploy PI='{{ pi }}'" >&2
+        exit 2
     fi
+    python3 deploy/build_and_deploy_pi4.py --skip-deploy {{ FLAGS }}
 
 # ==============================================================================
 # Clean targets
@@ -239,7 +252,7 @@ clean-zephyr:
 [group('clean'), confirm("Remove micro-ROS library artifacts?")]
 clean-zephyr-microros:
     rm -rf {{ zephyr_dir }}/build/app_sensor_node/app_sensor_node/micro_ros \
-           {{ zephyr_dir }}/build/app_microros_node/app_microros_node/micro_ros \
+           {{ zephyr_dir }}/build/astro_mcu_software/astro_mcu_software/micro_ros \
            {{ zephyr_dir }}/build/app_bluetooth/app_bluetooth/micro_ros \
            {{ zephyr_dir }}/build/app_sd_card_fs/app_sd_card_fs/micro_ros \
            {{ zephyr_dir }}/build/app_examples/app_examples/micro_ros

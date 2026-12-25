@@ -18,13 +18,15 @@
 #ifndef MedianFilter_h
 #define MedianFilter_h
 
-#include "pico/stdlib.h"
-#include <memory>
 #include <stdlib.h>
 #include <string.h>
 
+#include <memory>
+
+#include "pico/stdlib.h"
+
 class median_filter {
-  public:
+   public:
     // constructor
     median_filter();
     median_filter(int filter_size);
@@ -36,10 +38,10 @@ class median_filter {
     void setSize(int filter_size);
     int getSize();
 
-  private:
+   private:
     int mFilterSize;
     int mCurrentFilterSize;
     float *mBuffer;
 };
 
-#endif // MEDIANFILTER_HPP_INCLUDED
+#endif  // MEDIANFILTER_HPP_INCLUDED

@@ -12,9 +12,9 @@ real_docker="$(command -v docker)"
 mkdir -p "$scratch/work/src/demo" "$scratch/work/scripts" "$scratch/work/firmware-flasher" "$scratch/config" "$scratch/bin" "$scratch/remote"
 cp -a "$repo/../config/udev" "$scratch/config/udev"
 cp "$repo/DockerFile" "$repo/.dockerignore" "$repo/astro.repos" \
-  "$repo/docker-entrypoint.sh" "$repo/docker-compose.yml" "$repo/Makefile" "$scratch/work/"
+  "$repo/docker-entrypoint.sh" "$repo/docker-compose.yml" "$repo/Makefile" "$repo/VERSION" "$scratch/work/"
 cp "$repo/scripts/overlay.sh" "$repo/scripts/overlay-apply-on-pi.sh" "$scratch/work/scripts/"
-cp "$repo/firmware-flasher/check_health.py" "$scratch/work/firmware-flasher/"
+cp "$repo/firmware-flasher/check_health.py" "$repo/firmware-flasher/read_version.py" "$scratch/work/firmware-flasher/"
 printf '<package><name>demo</name></package>\n' > "$scratch/work/src/demo/package.xml"
 
 cat > "$scratch/bin/ssh" <<'EOF'
@@ -73,7 +73,7 @@ case "$1" in
     if [[ " $* " == *" ps -aq ros "* ]]; then
       printf '123456789abc\n'
     else
-      printf '%s %s %s %s\n' "${ASTRO_ROBOT_MODEL:-unset}" "${ENABLE_OAK:-unset}" "${OAK_CAMERA_MODE:-unset}" "$*" >> "$MOCK_COMPOSE"
+      printf '%s %s %s %s %s %s\n' "${ASTRO_ROBOT_MODEL:-unset}" "${ENABLE_OAK:-unset}" "${OAK_CAMERA_MODE:-unset}" "${ENABLE_FOXGLOVE:-unset}" "${ASTRO_ROBOT_NAMESPACE:-unset}" "$*" >> "$MOCK_COMPOSE"
     fi
     ;;
   *) echo "Unexpected Docker invocation: $*" >&2; exit 1 ;;
@@ -87,18 +87,22 @@ export MOCK_BUILDS="$scratch/builds" MOCK_COMPOSE="$scratch/compose"
 export PATH="$scratch/bin:$PATH"
 
 cd "$scratch/work"
-make overlay-init PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd
-if make overlay-deploy PI=pi.local PI_USER=pi PACKAGE=demo; then
+make overlay-init PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true
+if make overlay-deploy PI=pi.local PI_USER=pi ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo; then
   echo "Mismatched robot model was not rejected." >&2
   exit 1
 fi
-if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger PACKAGE=demo; then
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_FOXGLOVE=true PACKAGE=demo; then
   echo "Mismatched camera settings were not rejected." >&2
   exit 1
 fi
-make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd PACKAGE=demo
-make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd PACKAGE=another
-[[ -z "$(grep -v '^burger true rgbd ' "$MOCK_COMPOSE")" ]]
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd PACKAGE=demo; then
+  echo "Mismatched Foxglove setting was not rejected." >&2
+  exit 1
+fi
+make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo
+make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=another
+[[ -z "$(grep -v '^burger true rgbd true robot1 ' "$MOCK_COMPOSE")" ]]
 [[ "$(tail -n 1 "$MOCK_BUILDS")" == "another demo" ]]
 [[ -f "$MOCK_REMOTE/astro-robot/docker-compose.overlay.yml" ]]
 "$real_docker" compose -f "$MOCK_REMOTE/astro-robot/docker-compose.yml" \
@@ -106,35 +110,35 @@ make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OA
 baseline="$(<.overlay/current)"
 [[ "$(<"$baseline/packages")" == $'another\ndemo' ]]
 printf '# changed\n' >> "$scratch/config/udev/rplidar.rules"
-if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd PACKAGE=demo; then
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo; then
   echo "Changed udev rules were not rejected." >&2
   exit 1
 fi
 cp "$baseline/context/udev-rules/rplidar.rules" "$scratch/config/udev/rplidar.rules"
 export MOCK_IMAGE_CONTENT='different image content'
-if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd PACKAGE=demo; then
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo; then
   echo "Mismatched Pi image was not rejected." >&2
   exit 1
 fi
 unset MOCK_IMAGE_CONTENT
 export MOCK_CONTAINER_IMAGE=3
-if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd PACKAGE=demo; then
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo; then
   echo "Mismatched running container was not rejected." >&2
   exit 1
 fi
 unset MOCK_CONTAINER_IMAGE
 printf '# changed\n' >> "$MOCK_REMOTE/astro-robot/docker-compose.yml"
-if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd PACKAGE=demo; then
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo; then
   echo "Changed Pi Compose file was not rejected." >&2
   exit 1
 fi
 cp "$baseline/context/docker-compose.yml" "$MOCK_REMOTE/astro-robot/docker-compose.yml"
 printf '<changed/>\n' >> src/demo/package.xml
-if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd PACKAGE=demo; then
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo; then
   echo "Manifest change was not rejected." >&2
   exit 1
 fi
-make overlay-reset PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd
-[[ "$(tail -n 1 "$MOCK_COMPOSE")" == "burger true rgbd "* ]]
+make overlay-reset PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true
+[[ "$(tail -n 1 "$MOCK_COMPOSE")" == "burger true rgbd true robot1 "* ]]
 [[ ! -s "$baseline/packages" ]]
 echo "Overlay workflow mock test passed."
