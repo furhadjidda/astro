@@ -105,6 +105,13 @@ class OdometryNode : public rclcpp::Node {
         }
         RCLCPP_INFO(this->get_logger(), "Wheel separation: %.3f m, radius: %.3f m", wheel_separation_, wheel_radius_);
 
+        rcl_interfaces::msg::ParameterDescriptor timeout_parameter;
+        timeout_parameter.read_only = true;
+        cmd_vel_timeout_ = this->declare_parameter<double>("cmd_vel_timeout", 0.5, timeout_parameter);
+        if (!std::isfinite(cmd_vel_timeout_) || cmd_vel_timeout_ <= 0.0) {
+            throw std::invalid_argument("cmd_vel_timeout must be finite and positive");
+        }
+
         const bool enable_diagnostics = this->declare_parameter<bool>("enable_diagnostics", true);
         motor_temperature_warn_c_ = this->declare_parameter<double>("diagnostics.temperature_warn_c", -1.0);
         motor_load_warn_percent_ = this->declare_parameter<double>("diagnostics.load_warn_percent", -1.0);
@@ -116,7 +123,7 @@ class OdometryNode : public rclcpp::Node {
 
         odom_publisher_ = this->create_publisher<nav_msgs::msg::Odometry>("odom", 10);
         cmd_vel_subscriber_ = this->create_subscription<geometry_msgs::msg::Twist>(
-            "cmd_vel", 10, std::bind(&OdometryNode::cmdVelCallback, this, std::placeholders::_1));
+            "cmd_vel", 1, std::bind(&OdometryNode::cmdVelCallback, this, std::placeholders::_1));
         tf_broadcaster_ = std::make_shared<tf2_ros::TransformBroadcaster>(this);
         if (enable_diagnostics) {
             diagnostics_publisher_ = this->create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics", 10);
@@ -148,9 +155,12 @@ class OdometryNode : public rclcpp::Node {
         enableTorque(DXL_ID_LEFT);
         enableTorque(DXL_ID_RIGHT);
 
+        last_odom_time_ = std::chrono::steady_clock::now();
         // Timer to update odometry
         timer_ = this->create_wall_timer(std::chrono::milliseconds(static_cast<int>(1000 / UPDATE_RATE)),
                                          std::bind(&OdometryNode::updateOdometry, this));
+        watchdog_timer_ =
+            this->create_wall_timer(std::chrono::milliseconds(50), std::bind(&OdometryNode::checkCommandTimeout, this));
     }
 
     /**
@@ -161,7 +171,7 @@ class OdometryNode : public rclcpp::Node {
      * port is closed when the OdometryNode object is destroyed.
      */
     ~OdometryNode() {
-        // Disable torque and close the port
+        stopMotors();
         disableTorque(DXL_ID_LEFT);
         disableTorque(DXL_ID_RIGHT);
         port_handler_->closePort();
@@ -314,16 +324,20 @@ class OdometryNode : public rclcpp::Node {
      * the current position value (in ticks) from the motor's control table.
      *
      * @param motor_id The ID of the motor to read the position from.
-     * @return The current position of the motor in ticks. If the read operation fails,
-     *         an error message is logged and the returned value may be invalid.
+     * @param ticks Output position, updated only on success.
+     * @return Whether the read succeeded.
      */
-    int readTicks(int motor_id) {
+    bool readTicks(int motor_id, int& ticks) {
         uint32_t position = 0;
-        int dxl_comm_result = packet_handler_->read4ByteTxRx(port_handler_, motor_id, 132, &position);
-        if (dxl_comm_result != COMM_SUCCESS) {
-            RCLCPP_ERROR(this->get_logger(), "Failed to read position for motor %d", motor_id);
+        uint8_t packet_error = 0;
+        int dxl_comm_result = packet_handler_->read4ByteTxRx(port_handler_, motor_id, 132, &position, &packet_error);
+        if (dxl_comm_result != COMM_SUCCESS || packet_error != 0) {
+            RCLCPP_ERROR(this->get_logger(), "Failed to read position for motor %d: %s, packet error %u", motor_id,
+                         packet_handler_->getTxRxResult(dxl_comm_result), packet_error);
+            return false;
         }
-        return static_cast<int>(position);
+        ticks = static_cast<int>(position);
+        return true;
     }
 
     /**
@@ -380,6 +394,9 @@ class OdometryNode : public rclcpp::Node {
      *            the linear and angular velocity commands.
      */
     void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg) {
+        last_command_time_ = std::chrono::steady_clock::now();
+        command_needs_stop_ = true;
+        timeout_reported_ = false;
         // Calculate individual wheel velocities
         float linear_velocity = msg->linear.x;    // Forward/backward velocity
         float angular_velocity = msg->angular.z;  // Rotational velocity
@@ -393,6 +410,27 @@ class OdometryNode : public rclcpp::Node {
         setGoalVelocity(DXL_ID_RIGHT, right_wheel_velocity);
     }
 
+    void checkCommandTimeout() {
+        if (!command_needs_stop_ ||
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - last_command_time_).count() <
+                cmd_vel_timeout_) {
+            return;
+        }
+        if (!timeout_reported_) {
+            RCLCPP_WARN(this->get_logger(), "cmd_vel timed out; stopping motors");
+            timeout_reported_ = true;
+        }
+        if (stopMotors()) {
+            command_needs_stop_ = false;
+        }
+    }
+
+    bool stopMotors() {
+        const bool left_stopped = setGoalVelocity(DXL_ID_LEFT, 0.0f);
+        const bool right_stopped = setGoalVelocity(DXL_ID_RIGHT, 0.0f);
+        return left_stopped && right_stopped;
+    }
+
     /**
      * @brief Set the goal velocity for a specified motor.
      *
@@ -402,8 +440,9 @@ class OdometryNode : public rclcpp::Node {
      *
      * @param motor_id The ID of the motor to set the velocity for.
      * @param velocity The desired velocity in meters per second (m/s).
+     * @return Whether the write succeeded.
      */
-    void setGoalVelocity(int motor_id, float velocity) {
+    bool setGoalVelocity(int motor_id, float velocity) {
         // Convert velocity (m/s) to Dynamixel raw value (0.229 rpm per unit, XL430 spec)
         float rpm = velocity / (2 * M_PI * wheel_radius_) * 60;
         int raw_velocity = static_cast<int>(std::lround(rpm / 0.229f));
@@ -414,11 +453,15 @@ class OdometryNode : public rclcpp::Node {
 
         // Cast to uint32_t: negative values are transmitted as two's complement,
         // which is what the Dynamixel protocol expects for reverse direction.
-        int dxl_comm_result =
-            packet_handler_->write4ByteTxRx(port_handler_, motor_id, 104, static_cast<uint32_t>(raw_velocity));
-        if (dxl_comm_result != COMM_SUCCESS) {
-            RCLCPP_ERROR(this->get_logger(), "Failed to set velocity for motor %d", motor_id);
+        uint8_t packet_error = 0;
+        int dxl_comm_result = packet_handler_->write4ByteTxRx(port_handler_, motor_id, 104,
+                                                              static_cast<uint32_t>(raw_velocity), &packet_error);
+        if (dxl_comm_result != COMM_SUCCESS || packet_error != 0) {
+            RCLCPP_ERROR(this->get_logger(), "Failed to set velocity for motor %d: %s, packet error %u", motor_id,
+                         packet_handler_->getTxRxResult(dxl_comm_result), packet_error);
+            return false;
         }
+        return true;
     }
 
     /**
@@ -471,8 +514,16 @@ class OdometryNode : public rclcpp::Node {
      */
     void updateOdometry() {
         // Read encoder values
-        int left_ticks = readTicks(DXL_ID_LEFT);
-        int right_ticks = readTicks(DXL_ID_RIGHT);
+        int left_ticks = 0;
+        int right_ticks = 0;
+        const bool left_valid = readTicks(DXL_ID_LEFT, left_ticks);
+        const bool right_valid = readTicks(DXL_ID_RIGHT, right_ticks);
+        if (!left_valid || !right_valid) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsed = std::chrono::duration<double>(now - last_odom_time_).count();
+        last_odom_time_ = now;
 
         // Calculate distances
         int left_ticks_diff = calculateTickDifference(left_ticks, prev_left_ticks_);
@@ -492,7 +543,7 @@ class OdometryNode : public rclcpp::Node {
         y_ += distance * std::sin(theta_);
 
         // Publish odometry
-        publishOdometry(distance, delta_theta);
+        publishOdometry(distance, delta_theta, elapsed);
     }
 
     /**
@@ -503,8 +554,9 @@ class OdometryNode : public rclcpp::Node {
      *
      * @param distance The distance traveled by the robot.
      * @param delta_theta The change in orientation of the robot.
+     * @param elapsed Seconds since the previous successful encoder pair.
      */
-    void publishOdometry(float distance, float delta_theta) {
+    void publishOdometry(float distance, float delta_theta, double elapsed) {
         auto odom_msg = std::make_unique<nav_msgs::msg::Odometry>();
         odom_msg->header.stamp = this->get_clock()->now();
         odom_msg->header.frame_id = prefixedFrame("odom");
@@ -518,9 +570,9 @@ class OdometryNode : public rclcpp::Node {
         // Orientation
         odom_msg->pose.pose.orientation = yawToQuaternion(theta_);
 
-        // Velocity (assuming constant time interval)
-        odom_msg->twist.twist.linear.x = distance * UPDATE_RATE;
-        odom_msg->twist.twist.angular.z = delta_theta * UPDATE_RATE;
+        // Average velocity since the last successful pair of encoder reads.
+        odom_msg->twist.twist.linear.x = distance / elapsed;
+        odom_msg->twist.twist.angular.z = delta_theta / elapsed;
 
         odom_publisher_->publish(std::move(odom_msg));
 
@@ -540,12 +592,18 @@ class OdometryNode : public rclcpp::Node {
     rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_subscriber_;
     std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
     rclcpp::TimerBase::SharedPtr timer_;
+    rclcpp::TimerBase::SharedPtr watchdog_timer_;
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diagnostics_publisher_;
     rclcpp::TimerBase::SharedPtr diagnostics_timer_;
     std::array<MotorHealth, 2> motor_health_{};
     size_t diagnostics_step_ = 0;
     double motor_temperature_warn_c_ = -1;
     double motor_load_warn_percent_ = -1;
+    double cmd_vel_timeout_;
+    std::chrono::steady_clock::time_point last_command_time_;
+    std::chrono::steady_clock::time_point last_odom_time_;
+    bool command_needs_stop_ = false;
+    bool timeout_reported_ = false;
     std::string frame_prefix_;
 
     std::string prefixedFrame(const std::string& frame) const {
