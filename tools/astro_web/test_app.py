@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import io
 import json
@@ -122,6 +123,33 @@ class HardwareImageTest(unittest.TestCase):
 
 
 class NamedProfilesTest(unittest.TestCase):
+    def test_legacy_fields_survive_loading_and_overwriting_profiles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profiles_file = Path(directory) / "profiles.json"
+            original = {
+                "id": "legacy",
+                "name": "Legacy",
+                "settings": {**app.DEFAULTS, "foxglove": True, "video_port": 9876},
+            }
+            profiles_file.write_text(json.dumps([original]))
+            with patch.object(app, "PROFILES", profiles_file):
+                self.assertEqual(app.get_profiles()[0], original)
+                self.assertEqual(json.loads(profiles_file.read_text()), [original])
+                settings = {
+                    k: v
+                    for k, v in app.DEFAULTS.items()
+                    if k not in app.LEGACY_SETTINGS
+                }
+                settings["host"] = "new.local"
+                updated = app.save_profile(
+                    {"name": "Legacy", "settings": settings, "overwrite": True}
+                )
+                self.assertEqual(updated["id"], "legacy")
+                self.assertEqual(updated["settings"]["host"], "new.local")
+                self.assertIs(updated["settings"]["foxglove"], True)
+                self.assertEqual(updated["settings"]["video_port"], 9876)
+                self.assertEqual(json.loads(profiles_file.read_text())[0], updated)
+
     def test_profiles_round_trip_and_are_separate_from_active_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "settings.json"
@@ -203,6 +231,24 @@ class NamedProfilesTest(unittest.TestCase):
 
 
 class FirmwareProfileTest(unittest.IsolatedAsyncioTestCase):
+    async def test_loading_legacy_profile_keeps_removed_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = {**app.DEFAULTS, "foxglove": True, "video_port": 4321}
+            profile = {"id": "legacy", "name": "Legacy", "settings": settings}
+            profiles_file = root / "profiles.json"
+            profiles_file.write_text(json.dumps([profile]))
+            with patch.object(app, "PROFILES", profiles_file), patch.object(
+                app, "CFG", root / "settings.json"
+            ):
+                result = await app.load_profile("legacy")
+                self.assertIsNone(result["firmware"])
+                self.assertIs(result["settings"]["foxglove"], True)
+                self.assertEqual(
+                    app.put_settings({"host": "new.local"})["video_port"], 4321
+                )
+                self.assertEqual(json.loads(profiles_file.read_text()), [profile])
+
     async def test_saved_firmware_restores_for_each_profile_and_restricts_permissions(
         self,
     ):
@@ -313,26 +359,131 @@ class FoxgloveDeploymentTest(unittest.TestCase):
                 self.assertIs(json.loads(config.read_text())["foxglove"], True)
                 self.assertIs(app.put_settings({"foxglove": False})["foxglove"], False)
 
-    def test_deploy_passes_selected_option_with_or_without_firmware(self):
+    def test_deploy_disables_legacy_foxglove_with_or_without_firmware(self):
         for enabled in (False, True):
             for flash in (False, True):
                 with self.subTest(enabled=enabled, flash=flash):
                     settings = {**app.DEFAULTS, "foxglove": enabled, "flash": flash}
                     args = app.COMMANDS["deploy"][1](settings)
-                    self.assertIn(f"ENABLE_FOXGLOVE={str(enabled).lower()}", args)
+                    self.assertIn("ENABLE_FOXGLOVE=false", args)
                     self.assertEqual("FLASH_FIRMWARE=1" in args, flash)
 
-    def test_invalid_or_conflicting_option_is_rejected(self):
+    def test_conflicting_option_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(app, "CFG", Path(directory) / "settings.json"):
-                for body in (
-                    {"foxglove": "false"},
-                    {"extra_make": "ENABLE_FOXGLOVE=true"},
-                ):
+                for body in ({"extra_make": "ENABLE_FOXGLOVE=true"},):
                     with self.subTest(body=body):
                         with self.assertRaises(HTTPException) as raised:
                             app.put_settings(body)
                         self.assertEqual(raised.exception.status_code, 400)
+
+
+class ConsoleVersionTest(unittest.TestCase):
+    def test_version_and_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            version = Path(directory) / "VERSION"
+            with patch.object(app, "VERSION", version):
+                with self.assertRaises(HTTPException):
+                    app.console_version()
+                version.write_text("invalid\n")
+                with self.assertRaises(HTTPException):
+                    app.console_version()
+                version.write_text("1.2.3\n")
+                self.assertEqual(app.console_version(), {"version": "1.2.3"})
+
+
+class DeploymentTimerTest(unittest.IsolatedAsyncioTestCase):
+    async def test_terminal_stream_keeps_final_elapsed_and_other_actions_omit_it(self):
+        for action, rc in (
+            ("deploy", 0),
+            ("deploy", 1),
+            ("deploy", -15),
+            ("flash-usb", 0),
+        ):
+            job = {
+                "log": [],
+                "pct": 100,
+                "phase": "Done",
+                "done": True,
+                "rc": rc,
+                "action": action,
+                "t": 100,
+                "ended": 3766,
+            }
+            with patch.dict(app.jobs, {"test": job}, clear=True):
+                response = await app.stream("test")
+                event = await response.body_iterator.__anext__()
+                state = json.loads(event.split("data: ", 1)[1])
+                if action == "deploy":
+                    self.assertEqual(state["elapsed"], 3666)
+                else:
+                    self.assertNotIn("elapsed", state)
+
+    async def test_spawn_failure_freezes_elapsed(self):
+        job = {
+            "log": [],
+            "pct": None,
+            "phase": "Starting",
+            "done": False,
+            "rc": None,
+            "action": "deploy",
+            "t": app.time.monotonic(),
+        }
+        with patch.object(
+            app.asyncio, "create_subprocess_exec", side_effect=OSError("failed")
+        ):
+            await app.run_job(job, ["missing"], ".")
+        self.assertTrue(job["done"])
+        self.assertEqual(job["rc"], 127)
+        self.assertGreaterEqual(job["ended"], job["t"])
+        with patch.dict(app.jobs, {"test": job}, clear=True):
+            response = await app.stream("test")
+            await response.body_iterator.__anext__()
+            await response.body_iterator.__anext__()
+            state = json.loads(
+                (await response.body_iterator.__anext__()).split("data: ", 1)[1]
+            )
+            self.assertAlmostEqual(state["elapsed"], job["ended"] - job["t"])
+
+    async def test_cancelled_job_records_its_end_time(self):
+        stopped = asyncio.Event()
+
+        class Process:
+            returncode = None
+
+            def __init__(self):
+                self.stdout = self
+
+            async def read(self, _size):
+                await stopped.wait()
+                return b""
+
+            def terminate(self):
+                stopped.set()
+
+            async def wait(self):
+                self.returncode = -15
+                return self.returncode
+
+        job = {
+            "log": [],
+            "pct": None,
+            "phase": "Starting",
+            "done": False,
+            "rc": None,
+            "action": "deploy",
+            "t": app.time.monotonic(),
+        }
+        with patch.object(
+            app.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=Process())
+        ), patch.dict(app.jobs, {"test": job}, clear=True):
+            task = asyncio.create_task(app.run_job(job, ["fake"], "."))
+            await asyncio.sleep(0)
+            await app.cancel("test")
+            await task
+            self.assertTrue(job["done"])
+            self.assertEqual(job["rc"], -15)
+            self.assertGreaterEqual(job["ended"], job["t"])
 
 
 class RealSenseDeploymentTest(unittest.TestCase):
@@ -403,7 +554,7 @@ class FirmwareDeviceTest(unittest.TestCase):
                         [
                             "env",
                             f"ROBOT_MODEL={model}",
-                            "ASTRO_ROBOT_NAMESPACE=robot1",
+                            f"ASTRO_ROBOT_NAMESPACE={settings['namespace']}",
                             "just",
                             "zephyr-microros-rak",
                             device,

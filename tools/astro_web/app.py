@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parents[1]
 CFG = ROOT / "settings.json"
 PROFILES = ROOT / "profiles.json"
+VERSION = ROOT / "VERSION"
+LEGACY_SETTINGS = {"foxglove", "video_port"}
 DEFAULTS = {
     "repo": ".",
     "fw_dir": "firmware/zephyr/astro_mcu_software",
@@ -80,11 +82,20 @@ def get_settings():
     return load()
 
 
+@app.get("/api/version")
+def console_version():
+    try:
+        version = VERSION.read_text().strip()
+    except OSError as exc:
+        raise HTTPException(500, "console version unavailable") from exc
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise HTTPException(500, "invalid console version")
+    return {"version": version}
+
+
 def validate_firmware_selection(settings: dict):
     if settings["model"] not in ("burger", "waffle"):
         raise HTTPException(400, "robot model must be burger or waffle")
-    if not isinstance(settings["foxglove"], bool):
-        raise HTTPException(400, "Foxglove setting must be true or false")
     if not isinstance(settings["realsense"], bool):
         raise HTTPException(400, "RealSense setting must be true or false")
     if not isinstance(settings["extra_make"], str):
@@ -95,10 +106,13 @@ def validate_firmware_selection(settings: dict):
         raise HTTPException(400, f"invalid extra make variables: {exc}") from exc
     for token in extra_make:
         key, separator, _ = token.partition("=")
+        if separator and key == "ENABLE_FOXGLOVE":
+            raise HTTPException(
+                400, "Foxglove is not supported by the console; use the CLI"
+            )
         if separator and key in (
             "ROBOT_MODEL",
             "FLASH_FIRMWARE",
-            "ENABLE_FOXGLOVE",
             "ENABLE_REALSENSE",
         ):
             raise HTTPException(400, f"set {key} using the deployment profile instead")
@@ -141,12 +155,15 @@ def save_profile(body: dict):
     settings = body.get("settings")
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
         raise HTTPException(400, "profile name must be between 1 and 100 characters")
-    if not isinstance(settings, dict) or not DEFAULTS.keys() <= settings.keys():
+    if (
+        not isinstance(settings, dict)
+        or not (DEFAULTS.keys() - LEGACY_SETTINGS) <= settings.keys()
+    ):
         raise HTTPException(400, "profile must include all deployment settings")
     if not isinstance(body.get("overwrite", False), bool):
         raise HTTPException(400, "overwrite must be true or false")
     name = name.strip()
-    settings = {k: settings[k] for k in DEFAULTS}
+    settings = {**DEFAULTS, **{k: settings[k] for k in DEFAULTS if k in settings}}
     validate_settings(settings)
     firmware = body.get("firmware")
     if firmware is not None:
@@ -167,6 +184,9 @@ def save_profile(body: dict):
             409, "a profile with this name, model, and namespace already exists"
         )
     if existing:
+        for key in LEGACY_SETTINGS:
+            if key in existing["settings"]:
+                settings[key] = existing["settings"][key]
         existing["settings"] = settings
         profile = existing
     else:
@@ -417,34 +437,6 @@ async def topic(name: str, mode: str = "info"):
     return {"text": await ssh(in_ros(cmd), 30)}
 
 
-# ---------------------------------------------------------------- video (web_video_server MJPEG)
-@app.post("/api/video/{action}")
-async def video(action: str):
-    s = load()
-    if action == "start":
-        try:
-            await ssh(in_ros("ros2 pkg prefix web_video_server"), 25)
-        except HTTPException:
-            raise HTTPException(
-                409,
-                "web_video_server missing in image. Add 'ros-humble-web-video-server' "
-                "to the Dockerfile apt list and redeploy.",
-            )
-        await ssh(
-            in_ros(
-                f"pgrep -f web_video_server >/dev/null || ros2 run web_video_server web_video_server "
-                f"--ros-args -p port:={int(s['video_port'])}",
-                detach=True,
-            ),
-            25,
-        )
-    elif action == "stop":
-        await ssh(in_ros("pkill -f web_video_server || true"), 25)
-    else:
-        raise HTTPException(404)
-    return {"base": f"http://{s['host']}:{int(s['video_port'])}"}
-
-
 # ---------------------------------------------------------------- jobs (deploy / flash / container control)
 jobs: dict = {}
 PHASES = [
@@ -494,7 +486,7 @@ COMMANDS = {  # action -> (cwd key, argv builder)
                 f"ENABLE_OAK={str(s['oak']).lower()}",
                 f"OAK_CAMERA_MODE={s['oak_mode']}",
                 f"ENABLE_REALSENSE={str(s['realsense']).lower()}",
-                f"ENABLE_FOXGLOVE={str(s['foxglove']).lower()}",
+                "ENABLE_FOXGLOVE=false",
             ]
             + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
             + [
@@ -561,9 +553,9 @@ async def run_job(j, argv, cwd):
         p = await asyncio.create_subprocess_exec(
             *argv, cwd=cwd, env=env, stdout=PIPE, stderr=STDOUT
         )
-    except FileNotFoundError as e:
+    except OSError as e:
         j["log"].append(f"ERROR: {e}")
-        j.update(done=True, rc=127)
+        j.update(done=True, rc=127, ended=time.monotonic())
         return
     j["proc"], buf = p, ""
     while chunk := await p.stdout.read(4096):
@@ -573,6 +565,7 @@ async def run_job(j, argv, cwd):
             parse(j, ln)
             j["log"].append(ln)
     j["rc"] = await p.wait()
+    j["ended"] = time.monotonic()
     j["done"] = True
     if j["rc"] == 0:
         j["pct"], j["phase"] = 100, "Done"
@@ -599,7 +592,7 @@ async def run(action: str):
         "done": False,
         "rc": None,
         "action": action,
-        "t": time.time(),
+        "t": time.monotonic(),
     }
     asyncio.create_task(run_job(jobs[jid], build(s), str(cwd)))
     return {"id": jid}
@@ -623,7 +616,10 @@ async def stream(jid: str):
             while i < len(j["log"]):
                 yield f"data: {json.dumps({'l': j['log'][i]})}\n\n"
                 i += 1
-            yield f"event: st\ndata: {json.dumps({k: j[k] for k in ('pct', 'phase', 'done', 'rc')})}\n\n"
+            state = {k: j[k] for k in ("pct", "phase", "done", "rc")}
+            if j["action"] == "deploy":
+                state["elapsed"] = max(0, j.get("ended", time.monotonic()) - j["t"])
+            yield f"event: st\ndata: {json.dumps(state)}\n\n"
             if j["done"] and i >= len(j["log"]):
                 return
             await asyncio.sleep(0.3)
@@ -680,8 +676,12 @@ def get_conf():
 @app.post("/api/localconf/read")
 def read_conf_for_profile(body: dict):
     settings = body.get("settings")
-    if not isinstance(settings, dict) or not DEFAULTS.keys() <= settings.keys():
+    if (
+        not isinstance(settings, dict)
+        or not (DEFAULTS.keys() - LEGACY_SETTINGS) <= settings.keys()
+    ):
         raise HTTPException(400, "profile must include all deployment settings")
+    settings = {**DEFAULTS, **settings}
     validate_settings(settings)
     return conf_for_settings(settings)
 

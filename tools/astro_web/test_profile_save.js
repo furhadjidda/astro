@@ -12,7 +12,7 @@ const namespaceSync = html.slice(html.indexOf("const MODEL_NAMESPACES="), html.i
 const read = html.slice(html.indexOf("const readS="), html.indexOf(";async function saveS()"));
 const build = html.slice(html.indexOf("function buildForm()"), html.indexOf("const readS="));
 const namedProfiles = html.slice(html.indexOf("let profiles=[];"), html.indexOf("\nlet versionEpoch="));
-const firmwareUI = html.slice(html.indexOf("let conf=null,confSource=null;"), html.indexOf("api('/api/settings').then"));
+const firmwareUI = html.slice(html.indexOf("let conf=null,confSource=null;"), html.indexOf("async function refreshConsoleVersion()"));
 
 function setup(failSave) {
     const calls = [];
@@ -53,13 +53,13 @@ test("a successful profile save starts the requested flash", async () => {
     assert.equal(calls[2][1], "job1");
 });
 
-test("the Foxglove checkbox is included in the saved profile", () => {
+test("legacy visualization controls are not included in the deployment form", () => {
     const elements = {};
     const context = {$: id => elements[id] ||= {value: "", checked: false}};
     vm.runInNewContext(`${fields} ${read}; globalThis.readProfile=readS;`, context);
-    assert.equal(context.readProfile().foxglove, false);
-    elements.s_foxglove.checked = true;
-    assert.equal(context.readProfile().foxglove, true);
+    assert.equal(context.readProfile().foxglove, undefined);
+    assert.equal(context.readProfile().video_port, undefined);
+    assert.doesNotMatch(html, /section id="video"|api\/video\//);
 });
 
 test("the RealSense checkbox is included in the saved profile", () => {
@@ -86,9 +86,9 @@ test("deployment fields are grouped without losing profile values", () => {
     const keys = context.groups.flatMap(group => group.fields.map(field => field[0]));
     assert.equal(new Set(keys).size, keys.length);
     assert.deepEqual([...keys].sort(), [
-        "domain_id", "extra_make", "firmware_device", "flash", "foxglove", "fw_dir",
+        "domain_id", "extra_make", "firmware_device", "flash", "fw_dir",
         "host", "lidar", "model", "namespace", "oak", "oak_mode", "remote_dir",
-        "realsense", "repo", "transport", "udp_port", "user", "video_port",
+        "realsense", "repo", "transport", "udp_port", "user",
     ].sort());
     const byTitle = Object.fromEntries(context.groups.map(group => [group.title, group.fields.map(field => field[0])]));
     assert.deepEqual([...byTitle["OAK-D camera"]], ["oak", "oak_mode"]);
@@ -155,7 +155,7 @@ test("a failed profile load leaves the current form unchanged", async () => {
 });
 
 test("building a loaded profile preserves its custom namespace", () => {
-    const elements = {form: {innerHTML: "", append() {}}};
+    const elements = {form: {innerHTML: "", append() {}}, firmwareTemplate: {content: {cloneNode: () => ({})}}, legacyWarning: {}};
     const context = {
         $: id => elements[id],
         showHardwareImage: () => {},
@@ -166,6 +166,7 @@ test("building a loaded profile preserves its custom namespace", () => {
                 }
             },
             querySelector: () => ({append() {}}),
+            append() {},
         })},
     };
     vm.runInNewContext(`let S={model:'burger',namespace:'robot1'}; ${fields} ${build}; globalThis.build=buildForm;`, context);
@@ -192,7 +193,7 @@ test("saving a duplicate profile requires confirmation before overwriting", asyn
         firmwareForProfile: async () => [{key: "CONFIG_EXAMPLE", value: "edited"}],
         confirm: () => confirmed,
     };
-    vm.runInNewContext(`${namedProfiles}; profiles=[{id:'1',name:'Lab',settings:{model:'burger',namespace:'robot1'}}]; globalThis.save=saveNamedProfile;`, context);
+    vm.runInNewContext(`let S={}; ${namedProfiles}; profiles=[{id:'1',name:'Lab',settings:{model:'burger',namespace:'robot1'}}]; globalThis.save=saveNamedProfile;`, context);
     await context.save();
     assert.equal(calls.length, 0);
     confirmed = true;
@@ -212,6 +213,7 @@ test("profile saving uses unsaved firmware edits and does not lose them on tab r
         $: id => elements[id],
         api: async () => { requests++; throw Error("unexpected request"); },
         J: (method, body) => ({method, body}),
+        readS: () => settings,
     };
     vm.runInNewContext(`let S={repo:'.',fw_dir:'firmware'}; ${firmwareUI}; conf={items:[{key:'CONFIG_EXAMPLE',value:'original'}]}; confSource=firmwareSource(S); globalThis.snapshot=firmwareForProfile; globalThis.open=loadConf;`, context);
     await context.open();
@@ -232,4 +234,56 @@ test("profile saving reads firmware from its selected path if the tab was not op
     };
     vm.runInNewContext(`${firmwareUI}; globalThis.snapshot=firmwareForProfile;`, context);
     assert.equal((await context.snapshot(settings))[0].value, "saved");
+});
+
+test("firmware editor reads the selected path and refuses to write another active path", async () => {
+    let settings = {repo: ".", fw_dir: "new", host: "robot.local"};
+    const elements = {cp: {}, cf: {}, cm: {}, c0: {value: "edited"}};
+    const calls = [];
+    const context = {
+        $: id => elements[id],
+        readS: () => settings,
+        J: (method, body) => ({method, body}),
+        api: async (url, options) => {
+            calls.push([url, options]);
+            return {path: "new/local.conf", exists: false, items: [{key: "CONFIG_EXAMPLE", value: "saved"}]};
+        },
+    };
+    vm.runInNewContext(`let S={repo:'.',fw_dir:'old'}; ${firmwareUI}; globalThis.open=loadConf; globalThis.write=saveConf;`, context);
+    await context.open();
+    assert.equal(calls[0][1].body.settings.fw_dir, "new");
+    await context.write();
+    assert.equal(calls.length, 1);
+    assert.match(elements.cm.textContent, /Save the matching deployment path/);
+    settings = {...settings, fw_dir: "other"};
+    await context.open();
+    assert.match(elements.cp.textContent, /unsaved firmware edits/);
+});
+
+test("deployment timer renders streamed elapsed time and freezes on completion", () => {
+    const code = html.slice(html.indexOf("function formatElapsed"), html.indexOf("\nlet profiles=[];"));
+    const elements = {log: {}, ph: {}, pc: {}, elapsed: {}, bar: {
+        classList: {toggle() {}, remove() {}}, firstElementChild: {style: {}},
+    }};
+    let source;
+    const context = {
+        $: id => elements[id],
+        EventSource: class {
+            constructor() { source = this; }
+            addEventListener(_name, listener) { this.state = listener; }
+            close() { this.closed = true; }
+        },
+        clearVersions() {}, refreshVersions() {},
+    };
+    vm.runInNewContext(`let job='job1'; ${code}; globalThis.follow=follow; globalThis.format=formatElapsed;`, context);
+    assert.equal(context.format(3666), "1:01:06");
+    context.follow("job1");
+    source.state({data: JSON.stringify({phase: "Building", pct: 10, done: false, elapsed: 61})});
+    assert.equal(elements.elapsed.textContent, "Elapsed: 01:01");
+    source.onerror();
+    assert.match(elements.ph.textContent, /interrupted/);
+    source.state({data: JSON.stringify({phase: "Done", pct: 100, done: true, rc: 0, elapsed: 62})});
+    assert.equal(elements.elapsed.textContent, "Elapsed: 01:02");
+    assert.equal(elements.ph.textContent, "Completed");
+    assert.equal(source.closed, true);
 });

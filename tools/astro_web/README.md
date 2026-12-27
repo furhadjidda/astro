@@ -15,16 +15,14 @@ default run command because it does not provide user authentication.
 - **ROS 2 inspection**: list nodes and typed topics, inspect topic metadata,
   measure publish rate, and echo one message.
 - **Deployment profile**: configure the robot host/IP, SSH user, robot model,
-  RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, RealSense D455, Foxglove, remote
+  RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, RealSense D455, remote
   directory, and additional make variables.
 - **Robot health and power**: read CPU load, disk usage, memory, temperature,
   and uptime; request a reboot or shutdown.
 - **Diagnostics dashboard**: view ROS diagnostic components grouped by robot
   namespace, with health levels, resource usage bars, and IMU history.
-- **Software versions**: query the running Pi container and RAK firmware and
-  show their independent versions in the header.
-- **Camera streaming**: start the ROS `web_video_server` MJPEG bridge and view
-  an image topic in the browser.
+- **Software versions**: show the local console version and query the running
+  Pi container and RAK firmware independently in the header.
 - **Firmware configuration**: edit values from
   `firmware/zephyr/astro_mcu_software/local.conf.example` and write the ignored
   `local.conf` in the configured repository's firmware application directory.
@@ -52,19 +50,17 @@ The host needs:
 - `make`, `just`, Docker Buildx, and the repository's normal build tools.
 - Passwordless `sudo` for the configured SSH user if reboot/shutdown is
   required.
-- `web_video_server` in the deployed image for camera streaming.
 
 ## Operator workflow
 
 ### 1. Configure the target
 
-![Deploy page with numbered arrows pointing to the profile, save, Buildx, and deployment controls](docs/images/deploy-current.png)
+![Deploy page showing the grouped deployment profile and console version](docs/images/deploy-current.png)
 
-The screenshot uses example values and an offline console. (1) Enter the
-target and hardware profile; (2) save it; (3) prepare Buildx once on the
-host; (4) build and deploy. The flash checkbox in the screenshot is an example,
-not a requirement. The deployment profile is now grouped into sections;
-the screenshot shows the previous layout.
+The screenshots in this guide use example values and simulated responses;
+they do not show a live robot or an actual deployment. Configure and save the
+target profile, prepare Buildx on the host if needed, then build and deploy.
+Flashing firmware during deployment is optional.
 
 Open **Deploy**, enter the robot host/IP and SSH user, choose the robot model,
 choose the connected RAK firmware device (**RAK19001** or **RAK19007**),
@@ -75,7 +71,7 @@ the previous default. The namespace remains editable for custom setups.
 Images beside the robot model and firmware selectors reflect the current
 profile selections.
 Related settings are grouped under **micro-ROS**, **LiDAR**, **OAK-D camera**, **RealSense camera**,
-**Visualization**, **Firmware**, and **Paths and build**.
+**Firmware**, and **Paths and build**.
 The repository path `.` automatically selects the checkout containing the
 running webapp, regardless of its mount location. The firmware app path is
 relative to that repository by default; absolute paths can be used to select
@@ -84,14 +80,11 @@ Select **Also flash Zephyr firmware** when the deployment should include the
 firmware step. Both deployment flashing and **Flash firmware via USB** build
 with the selected robot model's RAK overlay and configuration. Use the profile
 controls rather than `ROBOT_MODEL` or `FLASH_FIRMWARE` in extra make variables.
-Click **Save profile** before running an action. To start Foxglove with robot
-bring-up, enable **Enable Foxglove bridge** and choose **Build & deploy**.
-The option is off by default, including for existing profiles. Changing it
-requires deployment; restarting alone retains the current configuration.
-The bridge listens on the Pi's loopback interface; see the
-[Foxglove connection instructions](../../ros2/README.md#foxglove-bridge).
-If `ENABLE_FOXGLOVE` is set in extra make variables, remove it and use the
-checkbox instead.
+Click **Save profile** before running an action. Console deployment does not
+enable Foxglove. Existing profiles retain the former setting, and the console
+warns when it was enabled. For Foxglove, use the separate
+[ROS/CLI deployment workflow](../../ros2/README.md#foxglove-bridge).
+Remove `ENABLE_FOXGLOVE` from extra make variables before using the console.
 
 To keep settings for multiple robots, enter a **Profile name** and choose
 **Save named profile**. The saved-profile list shows the name followed by the
@@ -101,8 +94,8 @@ again asks before replacing that snapshot. Select a saved profile and choose
 target used by other pages). Loading asks for confirmation because unsaved form
 changes will be lost. Named profiles are separate snapshots: ordinary saves and
 deployment actions update the active settings but do not update a snapshot.
-Named snapshots also include the Firmware tab values, including unsaved edits.
-If the Firmware tab has not been opened, the values come from the selected
+Named snapshots also include the firmware configuration values, including unsaved edits.
+If the firmware configuration has not been opened, the values come from the selected
 firmware path's `local.conf` (or its example). Loading a snapshot restores
 `local.conf` at that profile's firmware path, backing up an existing file to
 `local.conf.bak`. Older profiles without firmware values leave that file alone;
@@ -129,8 +122,12 @@ do not assume choosing A1 here changes the running driver.
 
 ### 2. Build and deploy
 
+![Actions panel showing a simulated build, progress, and elapsed time](docs/images/deploy-console.png)
+
 Use **Build & deploy**. The action panel shows the current phase and follows
-the command output. The progress bar is determinate when BuildKit, rsync,
+the command output. The elapsed timer runs from job start until completion,
+failure, or cancellation.
+The progress bar is determinate when BuildKit, rsync,
 esptool, or another command emits a percentage; otherwise it animates while
 the current phase is active. **Cancel job** terminates the local command.
 
@@ -147,9 +144,10 @@ to saved profiles individually. Unrecognized or unnamespaced statuses appear
 under **Unassigned**. CPU, memory, and disk percentages are shown as bars;
 other diagnostic values are listed with each component. IMU charts show
 acceleration magnitude and angular speed from diagnostic messages, not raw IMU
-samples. Their history starts when the tab opens and clears when it is reopened.
-Each refresh collects messages for five seconds over SSH; components not seen
-for 15 seconds are marked stale. Connection errors are shown on the page.
+samples. The console streams diagnostics over SSH from page load; the chart
+history resets on page reload. Reload after changing the active robot to start a
+stream for the new target. Components not seen for 15 seconds are marked stale.
+Connection errors are shown on the page.
 
 The header displays the model configured in the running robot container and
 the running Pi and RAK versions. The model is not inferred from the deployment
@@ -174,31 +172,25 @@ namespace in the deployment profile.
 
 ### Assign release versions
 
-Edit [`../../ros2/VERSION`](../../ros2/VERSION) for the Pi image and
+Edit [`VERSION`](VERSION) for the console, [`../../ros2/VERSION`](../../ros2/VERSION) for the Pi image and
 [`../../firmware/zephyr/astro_mcu_software/FIRMWARE_VERSION`](../../firmware/zephyr/astro_mcu_software/FIRMWARE_VERSION)
-for the RAK firmware. Each file must contain one `MAJOR.MINOR.PATCH` version.
-The initial values are `0.1.0`; change them when preparing a release. Versions
-are not incremented automatically. Build and deploy the Pi image or rebuild and
+for the RAK firmware. Each file must contain one `MAJOR.MINOR.PATCH` version;
+change it when preparing a release. Versions
+are not incremented automatically. Restart the console to pick up its version.
+Build and deploy the Pi image or rebuild and
 flash the RAK respectively; editing the files alone does not change what a
 running robot reports. Deploying without the flash option does not update the
 RAK firmware. The existing firmware build ID remains a separate identifier used
 to verify firmware deployments.
 
-### 4. View video
+### 4. Generate firmware configuration
 
-![Video page with numbered arrows pointing to reload, topic selector, and start controls](docs/images/video-current.png)
+![Firmware subsection expanded to show example local.conf settings](docs/images/firmware-current.png)
 
-This offline screenshot shows a failed fetch and no live image; it illustrates
-the controls, not a successful stream.
-
-Open **Video**, reload topics, select an uncompressed `sensor_msgs/Image` topic,
-and choose **Start stream**. The UI starts `web_video_server` in the robot
-container and displays its MJPEG output. Choose **Stop stream** when finished.
-
-### 5. Generate firmware configuration
-
-Open **Firmware**, enter the micro-ROS agent and Wi-Fi values, and choose
-**Write local.conf**. The UI writes the file from the example template and
+Under **Deploy → Firmware**, open **Firmware configuration (local.conf)**,
+enter the micro-ROS agent and Wi-Fi values, and choose **Write local.conf**.
+Save a changed repository or firmware path as the active profile before writing.
+The UI writes the file from the example template and
 reports whether Git ignores it. Rebuild and reflash firmware after changing
 these settings. Never commit Wi-Fi credentials.
 
