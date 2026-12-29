@@ -1,18 +1,20 @@
 """Astro robot control UI backend.  Run: uvicorn app:app --host 127.0.0.1 --port 8000"""
 
 import asyncio
+import ipaddress
 import json
 import os
 import re
 import shlex
 import signal
+import tempfile
 import time
 import uuid
 from asyncio.subprocess import PIPE, STDOUT
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parents[1]
@@ -41,6 +43,9 @@ DEFAULTS = {
     "video_port": 8080,
     "extra_make": "",
 }
+FIXED_SETTINGS = {
+    key: DEFAULTS[key] for key in ("repo", "fw_dir", "remote_dir", "extra_make")
+}
 HOST_RE, USER_RE, TOPIC_RE, NAMESPACE_RE = (
     re.compile(p)
     for p in (
@@ -54,16 +59,65 @@ FIRMWARE_DEVICES = {"/dev/rak_19007_esp32s3", "/dev/rak_19001_esp32s3"}
 app = FastAPI()
 
 
+@app.middleware("http")
+async def protect_local_console(request: Request, call_next):
+    try:
+        local_client = (
+            request.client is not None
+            and ipaddress.ip_address(request.client.host).is_loopback
+        )
+    except ValueError:
+        local_client = False
+    if not local_client or request.url.hostname not in (
+        "localhost",
+        "127.0.0.1",
+        "::1",
+    ):
+        return JSONResponse({"detail": "local console host required"}, status_code=403)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
+        if origin is not None and origin != expected:
+            return JSONResponse({"detail": "invalid request origin"}, status_code=403)
+        if request.headers.get("x-astro-request") != "1":
+            return JSONResponse(
+                {"detail": "missing console request header"}, status_code=403
+            )
+    return await call_next(request)
+
+
 def repo_path(path: str) -> Path:
     value = Path(path)
     return value if value.is_absolute() else REPO_ROOT / value
 
 
+def normalize_settings(settings: dict):
+    ignored = [
+        key
+        for key, value in FIXED_SETTINGS.items()
+        if key in settings and settings[key] != value
+    ]
+    normalized = {**DEFAULTS, **settings, **FIXED_SETTINGS}
+    normalized.pop("_ignored_options", None)
+    if ignored:
+        normalized["_ignored_options"] = ignored
+    return normalized
+
+
+def reject_fixed_overrides(settings: dict):
+    changed = [
+        key
+        for key, value in FIXED_SETTINGS.items()
+        if key in settings and settings[key] != value
+    ]
+    if changed:
+        raise HTTPException(
+            400, f"these settings are fixed by the console: {', '.join(changed)}"
+        )
+
+
 def load():
-    s = dict(DEFAULTS)
-    if CFG.exists():
-        s.update(json.loads(CFG.read_text()))
-    return s
+    return normalize_settings(json.loads(CFG.read_text()) if CFG.exists() else {})
 
 
 def configured_repo(settings: dict) -> Path:
@@ -75,6 +129,15 @@ def firmware_path(settings: dict) -> Path:
     if value.is_absolute():
         return value
     return configured_repo(settings) / value
+
+
+def validate_flash_path(settings: dict):
+    expected = configured_repo(settings) / DEFAULTS["fw_dir"]
+    if firmware_path(settings).resolve() != expected.resolve():
+        raise HTTPException(
+            400,
+            f"firmware flashing builds {expected}; set the firmware app path to that directory",
+        )
 
 
 @app.get("/api/settings")
@@ -98,24 +161,6 @@ def validate_firmware_selection(settings: dict):
         raise HTTPException(400, "robot model must be burger or waffle")
     if not isinstance(settings["realsense"], bool):
         raise HTTPException(400, "RealSense setting must be true or false")
-    if not isinstance(settings["extra_make"], str):
-        raise HTTPException(400, "extra make variables must be text")
-    try:
-        extra_make = shlex.split(settings["extra_make"])
-    except ValueError as exc:
-        raise HTTPException(400, f"invalid extra make variables: {exc}") from exc
-    for token in extra_make:
-        key, separator, _ = token.partition("=")
-        if separator and key == "ENABLE_FOXGLOVE":
-            raise HTTPException(
-                400, "Foxglove is not supported by the console; use the CLI"
-            )
-        if separator and key in (
-            "ROBOT_MODEL",
-            "FLASH_FIRMWARE",
-            "ENABLE_REALSENSE",
-        ):
-            raise HTTPException(400, f"set {key} using the deployment profile instead")
 
 
 def validate_settings(s: dict):
@@ -135,17 +180,24 @@ def validate_settings(s: dict):
 
 @app.put("/api/settings")
 def put_settings(body: dict):
-    s = {**load(), **{k: v for k, v in body.items() if k in DEFAULTS}}
+    reject_fixed_overrides(body)
+    s = normalize_settings(
+        {**load(), **{k: v for k, v in body.items() if k in DEFAULTS}}
+    )
     validate_settings(s)
     CFG.write_text(json.dumps(s, indent=2))
     return s
 
 
+def read_profiles():
+    return json.loads(PROFILES.read_text()) if PROFILES.exists() else []
+
+
 @app.get("/api/profiles")
 def get_profiles():
-    profiles = json.loads(PROFILES.read_text()) if PROFILES.exists() else []
+    profiles = read_profiles()
     for profile in profiles:
-        profile["settings"] = {**DEFAULTS, **profile["settings"]}
+        profile["settings"] = normalize_settings(profile["settings"])
     return profiles
 
 
@@ -157,25 +209,28 @@ def save_profile(body: dict):
         raise HTTPException(400, "profile name must be between 1 and 100 characters")
     if (
         not isinstance(settings, dict)
-        or not (DEFAULTS.keys() - LEGACY_SETTINGS) <= settings.keys()
+        or not (DEFAULTS.keys() - LEGACY_SETTINGS - FIXED_SETTINGS.keys())
+        <= settings.keys()
     ):
         raise HTTPException(400, "profile must include all deployment settings")
     if not isinstance(body.get("overwrite", False), bool):
         raise HTTPException(400, "overwrite must be true or false")
     name = name.strip()
-    settings = {**DEFAULTS, **{k: settings[k] for k in DEFAULTS if k in settings}}
+    reject_fixed_overrides(settings)
+    settings = normalize_settings({k: settings[k] for k in DEFAULTS if k in settings})
     validate_settings(settings)
     firmware = body.get("firmware")
     if firmware is not None:
         render_conf(firmware)
-    profiles = get_profiles()
+    profiles = read_profiles()
     existing = next(
         (
             p
             for p in profiles
             if p["name"] == name
-            and p["settings"]["model"] == settings["model"]
-            and p["settings"]["namespace"] == settings["namespace"]
+            and p["settings"].get("model", DEFAULTS["model"]) == settings["model"]
+            and p["settings"].get("namespace", DEFAULTS["namespace"])
+            == settings["namespace"]
         ),
         None,
     )
@@ -238,8 +293,8 @@ def in_ros(cmd, detach=False):
     )
 
 
-def in_running_ros(cmd):
-    s = load()
+def in_running_ros(cmd, settings=None):
+    s = load() if settings is None else settings
     compose_file = shlex.quote(f"{s['remote_dir']}/docker-compose.yml")
     return (
         f'docker compose -p astro -f "$HOME"/{compose_file} exec -T ros '
@@ -380,6 +435,8 @@ async def diagnostics_stream():
     settings = load()
 
     async def events():
+        target = f"{settings['user']}@{settings['host']}"
+        yield f"event: target\ndata: {json.dumps(target)}\n\n"
         process = await asyncio.create_subprocess_exec(
             "ssh",
             "-o",
@@ -387,7 +444,7 @@ async def diagnostics_stream():
             "-o",
             "ConnectTimeout=5",
             f"{settings['user']}@{settings['host']}",
-            in_running_ros(command),
+            in_running_ros(command, settings),
             stdout=PIPE,
             stderr=PIPE,
         )
@@ -489,11 +546,6 @@ COMMANDS = {  # action -> (cwd key, argv builder)
                 "ENABLE_FOXGLOVE=false",
             ]
             + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
-            + [
-                t
-                for t in shlex.split(s["extra_make"])
-                if re.match(r"^[A-Z_]+=[\w./:@-]*$", t)
-            ]
             + [f"FIRMWARE_DEVICE={s['firmware_device']}"]
         ),
     ),
@@ -549,15 +601,23 @@ async def run_job(j, argv, cwd):
         "PYTHONUNBUFFERED": "1",
     }
     j["log"].append("$ " + " ".join(argv))
+    if j.get("cancel_requested"):
+        j.update(
+            done=True, rc=-signal.SIGTERM, ended=time.monotonic(), phase="Cancelled"
+        )
+        return
     try:
         p = await asyncio.create_subprocess_exec(
-            *argv, cwd=cwd, env=env, stdout=PIPE, stderr=STDOUT
+            *argv, cwd=cwd, env=env, stdout=PIPE, stderr=STDOUT, start_new_session=True
         )
     except OSError as e:
         j["log"].append(f"ERROR: {e}")
         j.update(done=True, rc=127, ended=time.monotonic())
         return
     j["proc"], buf = p, ""
+    if j.get("cancel_requested"):
+        signal_job(j, signal.SIGTERM)
+        j["cancel_task"] = asyncio.create_task(escalate_cancel(j))
     while chunk := await p.stdout.read(4096):
         buf += chunk.decode(errors="replace")
         *lines, buf = re.split(r"[\r\n]", buf)
@@ -565,9 +625,13 @@ async def run_job(j, argv, cwd):
             parse(j, ln)
             j["log"].append(ln)
     j["rc"] = await p.wait()
+    if j.get("cancel_task"):
+        await j["cancel_task"]
     j["ended"] = time.monotonic()
     j["done"] = True
-    if j["rc"] == 0:
+    if j.get("cancel_requested"):
+        j["phase"] = "Cancelled"
+    elif j["rc"] == 0:
         j["pct"], j["phase"] = 100, "Done"
 
 
@@ -580,6 +644,8 @@ async def run(action: str):
     s = load()
     if action in ("deploy", "flash-usb"):
         validate_firmware_selection(s)
+    if action == "flash-usb" or (action == "deploy" and s["flash"]):
+        validate_flash_path(s)
     sub, build = COMMANDS[action]
     cwd = configured_repo(s) / (sub if sub != "." else "")
     if not cwd.is_dir():
@@ -598,11 +664,37 @@ async def run(action: str):
     return {"id": jid}
 
 
+def signal_job(j, sig):
+    try:
+        os.killpg(j["proc"].pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+async def escalate_cancel(j):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(j["proc"].pid, 0)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.1)
+    signal_job(j, signal.SIGKILL)
+
+
 @app.post("/api/jobs/{jid}/cancel")
 async def cancel(jid: str):
-    p = jobs.get(jid, {}).get("proc")
-    if p and p.returncode is None:
-        p.terminate()
+    j = jobs.get(jid)
+    if j is None:
+        raise HTTPException(404, "job not found")
+    if j["done"]:
+        raise HTTPException(409, "job already finished")
+    if not j.get("cancel_requested"):
+        j["cancel_requested"] = True
+        j["phase"] = "Cancelling"
+        if j.get("proc"):
+            signal_job(j, signal.SIGTERM)
+            j["cancel_task"] = asyncio.create_task(escalate_cancel(j))
     return {"ok": True}
 
 
@@ -617,6 +709,7 @@ async def stream(jid: str):
                 yield f"data: {json.dumps({'l': j['log'][i]})}\n\n"
                 i += 1
             state = {k: j[k] for k in ("pct", "phase", "done", "rc")}
+            state["cancelled"] = j.get("cancel_requested", False)
             if j["action"] == "deploy":
                 state["elapsed"] = max(0, j.get("ended", time.monotonic()) - j["t"])
             yield f"event: st\ndata: {json.dumps(state)}\n\n"
@@ -678,10 +771,12 @@ def read_conf_for_profile(body: dict):
     settings = body.get("settings")
     if (
         not isinstance(settings, dict)
-        or not (DEFAULTS.keys() - LEGACY_SETTINGS) <= settings.keys()
+        or not (DEFAULTS.keys() - LEGACY_SETTINGS - FIXED_SETTINGS.keys())
+        <= settings.keys()
     ):
         raise HTTPException(400, "profile must include all deployment settings")
-    settings = {**DEFAULTS, **settings}
+    reject_fixed_overrides(settings)
+    settings = normalize_settings(settings)
     validate_settings(settings)
     return conf_for_settings(settings)
 
@@ -717,13 +812,28 @@ async def write_conf(settings: dict, items):
     if not d.is_dir():
         raise HTTPException(400, f"directory not found: {d}")
     output = render_conf(items)
-    if cur.exists():
-        cur.replace(d / "local.conf.bak")
-    cur.write_text(output)
-    p = await asyncio.create_subprocess_exec(
-        "git", "check-ignore", "-q", str(cur), cwd=d, stdout=PIPE, stderr=PIPE
-    )
-    return {"path": str(cur), "gitignored": (await p.wait()) == 0}
+    backup = d / "local.conf.bak"
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=d, delete=False) as file:
+            temp = Path(file.name)
+            file.write(output)
+        if backup.exists():
+            backup.chmod(0o600)
+        if cur.exists():
+            cur.chmod(0o600)
+            cur.replace(backup)
+        temp.replace(cur)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+    ignored = []
+    for path in (cur, backup):
+        p = await asyncio.create_subprocess_exec(
+            "git", "check-ignore", "-q", str(path), cwd=d, stdout=PIPE, stderr=PIPE
+        )
+        ignored.append((await p.wait()) == 0)
+    return {"path": str(cur), "gitignored": all(ignored)}
 
 
 @app.put("/api/localconf")
@@ -743,7 +853,11 @@ async def load_profile(profile_id: str):
     if firmware is not None:
         result = await write_conf(settings, firmware)
     try:
-        CFG.write_text(json.dumps(settings, indent=2))
+        CFG.write_text(
+            json.dumps(
+                {k: v for k, v in settings.items() if k != "_ignored_options"}, indent=2
+            )
+        )
     except OSError as exc:
         detail = "failed to save deployment settings"
         if result is not None:

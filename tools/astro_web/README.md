@@ -15,8 +15,8 @@ default run command because it does not provide user authentication.
 - **ROS 2 inspection**: list nodes and typed topics, inspect topic metadata,
   measure publish rate, and echo one message.
 - **Deployment profile**: configure the robot host/IP, SSH user, robot model,
-  RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, RealSense D455, remote
-  directory, and additional make variables.
+  RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, and
+  RealSense D455.
 - **Robot health and power**: read CPU load, disk usage, memory, temperature,
   and uptime; request a reboot or shutdown.
 - **Diagnostics dashboard**: view ROS diagnostic components grouped by robot
@@ -25,7 +25,7 @@ default run command because it does not provide user authentication.
   Pi container and RAK firmware independently in the header.
 - **Firmware configuration**: edit values from
   `firmware/zephyr/astro_mcu_software/local.conf.example` and write the ignored
-  `local.conf` in the configured repository's firmware application directory.
+  `local.conf` in this checkout's firmware application directory.
   Existing files are backed up to `local.conf.bak`.
 
 ## Start the console
@@ -64,27 +64,32 @@ Flashing firmware during deployment is optional.
 
 Open **Deploy**, enter the robot host/IP and SSH user, choose the robot model,
 choose the connected RAK firmware device (**RAK19001** or **RAK19007**),
-then review the transport, ports, ROS domain, sensors, and repository paths.
+then review the transport, ports, ROS domain, and sensors.
 The ROS namespace defaults to `robot_waffle_1` for Waffle or
 `robot_burger_1` for Burger and follows model changes while it still contains
 the previous default. The namespace remains editable for custom setups.
 Images beside the robot model and firmware selectors reflect the current
 profile selections.
-Related settings are grouped under **micro-ROS**, **LiDAR**, **OAK-D camera**, **RealSense camera**,
-**Firmware**, and **Paths and build**.
-The repository path `.` automatically selects the checkout containing the
-running webapp, regardless of its mount location. The firmware app path is
-relative to that repository by default; absolute paths can be used to select
-another location. These paths must be accessible to the webapp process.
+Related settings are grouped under **micro-ROS**, **LiDAR**, **OAK-D camera**,
+**RealSense camera**, and **Firmware**.
+The console always builds from its own checkout, uses its
+`firmware/zephyr/astro_mcu_software` directory, deploys to `~/astro-robot`
+on the Pi, and does not pass extra make variables. Use the
+[CLI workflow](../../docs/01-getting-started.md#3-deploy-ros-2) if different
+paths or build options are required.
 Select **Also flash Zephyr firmware** when the deployment should include the
 firmware step. Both deployment flashing and **Flash firmware via USB** build
-with the selected robot model's RAK overlay and configuration. Use the profile
-controls rather than `ROBOT_MODEL` or `FLASH_FIRMWARE` in extra make variables.
+with the selected robot model's RAK overlay and configuration.
 Click **Save profile** before running an action. Console deployment does not
 enable Foxglove. Existing profiles retain the former setting, and the console
 warns when it was enabled. For Foxglove, use the separate
 [ROS/CLI deployment workflow](../../ros2/README.md#foxglove-bridge).
-Remove `ENABLE_FOXGLOVE` from extra make variables before using the console.
+
+Older active settings and saved profiles may contain custom repository,
+firmware, remote directory, or make options. The console warns that these
+values are ignored; it does not migrate deployments from another Pi directory.
+Check the target before starting or stopping services. Saved profile snapshots
+remain unchanged until explicitly replaced.
 
 To keep settings for multiple robots, enter a **Profile name** and choose
 **Save named profile**. The saved-profile list shows the name followed by the
@@ -95,9 +100,9 @@ target used by other pages). Loading asks for confirmation because unsaved form
 changes will be lost. Named profiles are separate snapshots: ordinary saves and
 deployment actions update the active settings but do not update a snapshot.
 Named snapshots also include the firmware configuration values, including unsaved edits.
-If the firmware configuration has not been opened, the values come from the selected
-firmware path's `local.conf` (or its example). Loading a snapshot restores
-`local.conf` at that profile's firmware path, backing up an existing file to
+If the firmware configuration has not been opened, the values come from this
+checkout's `local.conf` (or its example). Loading a snapshot restores
+`local.conf` in this checkout, backing up an existing file to
 `local.conf.bak`. Older profiles without firmware values leave that file alone;
 save them again to include firmware values.
 
@@ -106,11 +111,17 @@ they are not synchronized between console installations. Wi-Fi credentials
 are stored there **unencrypted**, with file permissions restricted to the
 console user. Do not share or commit this file.
 
+The console restricts newly written `local.conf` and its backup to the console
+user. Both names are Git-ignored in this checkout, but other repositories may
+not ignore them; the console warns if either is not ignored. Existing files or
+backups created before this protection may already be staged or readable by
+other users. Check their Git status and permissions, and protect them before
+sharing the checkout. Never share or commit either file.
+
 To deploy with a RealSense D455 on either Burger or Waffle, select
 **Enable RealSense D455** under **RealSense camera**, then **Build & deploy**.
 It defaults off for new and existing profiles and passes `ENABLE_REALSENSE`
-through both normal and firmware deployments. Use this checkbox rather than
-setting `ENABLE_REALSENSE` in extra make variables. The existing camera setup
+through both normal and firmware deployments. The existing camera setup
 publishes RGB at 640x480/15 FPS; depth and IMU are disabled.
 OAK-D remains independent; uncheck **Enable OAK-D** for a D455-only robot.
 Changing camera options requires deployment; restarting alone does not apply them.
@@ -129,7 +140,10 @@ the command output. The elapsed timer runs from job start until completion,
 failure, or cancellation.
 The progress bar is determinate when BuildKit, rsync,
 esptool, or another command emits a percentage; otherwise it animates while
-the current phase is active. **Cancel job** terminates the local command.
+the current phase is active. **Cancel job** stops the local command and its
+process group, escalating if necessary. A remote command already started over
+SSH may continue on the Pi; inspect the robot and deployment state before
+retrying, especially after an interrupted flash.
 
 ### 3. Verify the robot
 
@@ -144,10 +158,18 @@ to saved profiles individually. Unrecognized or unnamespaced statuses appear
 under **Unassigned**. CPU, memory, and disk percentages are shown as bars;
 other diagnostic values are listed with each component. IMU charts show
 acceleration magnitude and angular speed from diagnostic messages, not raw IMU
-samples. The console streams diagnostics over SSH from page load; the chart
-history resets on page reload. Reload after changing the active robot to start a
-stream for the new target. Components not seen for 15 seconds are marked stale.
-Connection errors are shown on the page.
+samples. The console streams diagnostics over SSH from page load and identifies
+the connected target. Saving or loading a different target restarts the stream
+and clears chart history; reloading also clears it. Components not seen for
+15 seconds are marked stale.
+Firmware cards also show the Pi watchdog's last reported age since it received
+that firmware diagnostic, along with how old the watchdog update is. A card
+with **NO DATA** means no firmware diagnostic has arrived in this browser
+session; the watchdog can still provide its age after a page reload. The age is
+unavailable until the Pi watchdog has received the source, and resets if the
+diagnostics node restarts. A stale watchdog cannot provide a current age. Missing
+diagnostics can indicate a firmware, transport, or relay problem; they do not
+prove that firmware stopped publishing. Connection errors are shown on the page.
 
 The header displays the model configured in the running robot container and
 the running Pi and RAK versions. The model is not inferred from the deployment
@@ -189,7 +211,6 @@ to verify firmware deployments.
 
 Under **Deploy → Firmware**, open **Firmware configuration (local.conf)**,
 enter the micro-ROS agent and Wi-Fi values, and choose **Write local.conf**.
-Save a changed repository or firmware path as the active profile before writing.
 The UI writes the file from the example template and
 reports whether Git ignores it. Rebuild and reflash firmware after changing
 these settings. Never commit Wi-Fi credentials.
@@ -198,11 +219,14 @@ these settings. Never commit Wi-Fi credentials.
 
 The backend is a small FastAPI application in [`app.py`](app.py). Settings are
 stored in [`settings.json`](settings.json), which should remain local. The
-console has no authentication and can execute build and power operations, so
-keep it on localhost or put it behind an authenticated, carefully configured
-reverse proxy before exposing it to a network.
+console has no user authentication and can execute build and power operations.
+It accepts only loopback clients and localhost hostnames, and requires a
+same-origin request (when an Origin header is present) and
+`X-Astro-Request: 1` for mutating API calls.
+This protects against ordinary cross-origin browser requests, not other local
+processes or users. Network and reverse-proxy access are not supported.
+Programmatic POST and PUT clients must send that header.
 
 Power operations use `sudo -n` and intentionally accept an SSH disconnect as
 success during reboot/shutdown. Topic names are validated before being passed
-to the remote ROS shell, and extra make variables are restricted to
-`KEY=VALUE` tokens.
+to the remote ROS shell.

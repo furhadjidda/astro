@@ -2,7 +2,10 @@ import asyncio
 import contextlib
 import io
 import json
+import os
 import runpy
+import signal
+import subprocess
 import sys
 import tempfile
 import types
@@ -12,6 +15,82 @@ from unittest.mock import AsyncMock, patch
 
 import app
 from fastapi import BackgroundTasks, HTTPException
+
+
+class LocalSecurityTest(unittest.IsolatedAsyncioTestCase):
+    async def request(self, method, path, headers, client="127.0.0.1"):
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method,
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "root_path": "",
+            "server": ("127.0.0.1", 8000),
+            "client": (client, 12345),
+            "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        }
+        sent = []
+        delivered = False
+
+        async def receive():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await asyncio.Event().wait()
+
+        async def send(message):
+            sent.append(message)
+
+        await app.app(scope, receive, send)
+        return next(
+            message["status"]
+            for message in sent
+            if message["type"] == "http.response.start"
+        )
+
+    async def test_only_local_same_origin_mutations_with_header_are_accepted(self):
+        host = {"host": "127.0.0.1:8000"}
+        self.assertEqual(await self.request("POST", "/api/run/deploy", host), 403)
+        self.assertEqual(
+            await self.request(
+                "POST",
+                "/api/run/deploy",
+                {**host, "origin": "https://attacker.example", "x-astro-request": "1"},
+            ),
+            403,
+        )
+        self.assertEqual(
+            await self.request(
+                "POST",
+                "/api/run/deploy",
+                {"host": "attacker.example:8000", "x-astro-request": "1"},
+            ),
+            403,
+        )
+        self.assertEqual(
+            await self.request(
+                "POST",
+                "/api/nonexistent",
+                {**host, "origin": "http://127.0.0.1:8000", "x-astro-request": "1"},
+            ),
+            404,
+        )
+        self.assertEqual(
+            await self.request(
+                "POST", "/api/nonexistent", {**host, "x-astro-request": "1"}
+            ),
+            404,
+        )
+        self.assertEqual(await self.request("GET", "/api/version", host), 200)
+        self.assertEqual(
+            await self.request("GET", "/api/version", host, client="192.0.2.1"),
+            403,
+        )
 
 
 class DiagnosticsDashboardTest(unittest.IsolatedAsyncioTestCase):
@@ -94,6 +173,26 @@ class DiagnosticsDashboardTest(unittest.IsolatedAsyncioTestCase):
                     await app.diagnostics()
                 self.assertEqual(raised.exception.status_code, 502)
 
+    async def test_stream_keeps_the_captured_target_and_compose_path(self):
+        old = {**app.DEFAULTS, "host": "old.local", "remote_dir": "old-robot"}
+        new = {**app.DEFAULTS, "host": "new.local", "remote_dir": "new-robot"}
+        process = types.SimpleNamespace(
+            stdout=types.SimpleNamespace(readline=AsyncMock(return_value=b"")),
+            returncode=0,
+            wait=AsyncMock(),
+        )
+        with patch.object(app, "load", side_effect=[old, new]), patch.object(
+            app.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=process)
+        ) as spawn:
+            response = await app.diagnostics_stream()
+            first = await response.body_iterator.__anext__()
+            self.assertIn("ubuntu@old.local", first)
+            with self.assertRaises(StopAsyncIteration):
+                await response.body_iterator.__anext__()
+            args = spawn.await_args.args
+            self.assertIn("ubuntu@old.local", args)
+            self.assertIn("old-robot/docker-compose.yml", args[-1])
+
     async def test_exit_refuses_running_jobs_and_signals_after_response(self):
         tasks = BackgroundTasks()
         with patch.dict(app.jobs, {"test": {"done": False}}, clear=True):
@@ -123,6 +222,35 @@ class HardwareImageTest(unittest.TestCase):
 
 
 class NamedProfilesTest(unittest.TestCase):
+    def test_legacy_fixed_options_are_warned_and_other_snapshots_are_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings_file = root / "settings.json"
+            profiles_file = root / "profiles.json"
+            old_settings = {
+                **app.DEFAULTS,
+                "repo": "/old/checkout",
+                "fw_dir": "/old/firmware",
+                "remote_dir": "old-robot",
+                "extra_make": "BUILD_JOBS=2",
+            }
+            old_profile = {"id": "old", "name": "Old", "settings": old_settings}
+            settings_file.write_text(json.dumps(old_settings))
+            profiles_file.write_text(json.dumps([old_profile]))
+            with patch.object(app, "CFG", settings_file), patch.object(
+                app, "PROFILES", profiles_file
+            ):
+                current = app.get_settings()
+                self.assertEqual(current["_ignored_options"], list(app.FIXED_SETTINGS))
+                for key, value in app.FIXED_SETTINGS.items():
+                    self.assertEqual(current[key], value)
+                self.assertEqual(app.get_profiles()[0]["settings"], current)
+                app.save_profile({"name": "New", "settings": dict(app.DEFAULTS)})
+                self.assertEqual(json.loads(profiles_file.read_text())[0], old_profile)
+                for key in app.FIXED_SETTINGS:
+                    with self.subTest(key=key), self.assertRaises(HTTPException):
+                        app.put_settings({key: old_settings[key]})
+
     def test_legacy_fields_survive_loading_and_overwriting_profiles(self):
         with tempfile.TemporaryDirectory() as directory:
             profiles_file = Path(directory) / "profiles.json"
@@ -231,6 +359,34 @@ class NamedProfilesTest(unittest.TestCase):
 
 
 class FirmwareProfileTest(unittest.IsolatedAsyncioTestCase):
+    async def test_legacy_profile_restores_only_to_current_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / "checkout"
+            target = checkout / app.DEFAULTS["fw_dir"]
+            target.mkdir(parents=True)
+            other = root / "old-firmware"
+            other.mkdir()
+            (other / "local.conf").write_text('CONFIG_EXAMPLE="old"\n')
+            profile = {
+                "id": "old",
+                "name": "Old",
+                "settings": {**app.DEFAULTS, "fw_dir": str(other)},
+                "firmware": [{"key": "CONFIG_EXAMPLE", "value": "snapshot"}],
+            }
+            profiles_file = root / "profiles.json"
+            profiles_file.write_text(json.dumps([profile]))
+            with patch.object(app, "REPO_ROOT", checkout), patch.object(
+                app, "PROFILES", profiles_file
+            ), patch.object(app, "CFG", root / "settings.json"):
+                result = await app.load_profile("old")
+            self.assertEqual(result["settings"]["_ignored_options"], ["fw_dir"])
+            self.assertEqual(
+                app.parse_conf(target / "local.conf")[0]["value"], "snapshot"
+            )
+            self.assertEqual(app.parse_conf(other / "local.conf")[0]["value"], "old")
+            self.assertEqual(json.loads(profiles_file.read_text()), [profile])
+
     async def test_loading_legacy_profile_keeps_removed_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -260,7 +416,7 @@ class FirmwareProfileTest(unittest.IsolatedAsyncioTestCase):
             (firmware_dir / "local.conf.example").write_text(
                 'CONFIG_MICROROS_WIFI_PASSWORD="default"\n'
             )
-            settings = {**app.DEFAULTS, "fw_dir": str(firmware_dir)}
+            settings = dict(app.DEFAULTS)
             first_items = [
                 {
                     "key": "CONFIG_MICROROS_WIFI_PASSWORD",
@@ -279,7 +435,7 @@ class FirmwareProfileTest(unittest.IsolatedAsyncioTestCase):
             ]
             with patch.object(app, "CFG", config), patch.object(
                 app, "PROFILES", profiles_file
-            ):
+            ), patch.object(app, "firmware_path", return_value=firmware_dir):
                 first = app.save_profile(
                     {"name": "first", "settings": settings, "firmware": first_items}
                 )
@@ -295,7 +451,58 @@ class FirmwareProfileTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     app.parse_conf(firmware_dir / "local.conf.bak")[0]["value"], "first"
                 )
-                self.assertEqual(app.get_settings()["fw_dir"], str(firmware_dir))
+                self.assertEqual(app.get_settings()["fw_dir"], app.DEFAULTS["fw_dir"])
+                self.assertEqual(
+                    (firmware_dir / "local.conf").stat().st_mode & 0o777, 0o600
+                )
+                self.assertEqual(
+                    (firmware_dir / "local.conf.bak").stat().st_mode & 0o777, 0o600
+                )
+
+    async def test_existing_firmware_and_backup_are_made_private(self):
+        with tempfile.TemporaryDirectory() as directory:
+            firmware_dir = Path(directory)
+            local = firmware_dir / "local.conf"
+            backup = firmware_dir / "local.conf.bak"
+            local.write_text('CONFIG_EXAMPLE="old"\n')
+            backup.write_text('CONFIG_EXAMPLE="older"\n')
+            local.chmod(0o644)
+            backup.chmod(0o644)
+            settings = {**app.DEFAULTS, "fw_dir": str(firmware_dir)}
+            await app.write_conf(settings, [{"key": "CONFIG_EXAMPLE", "value": "new"}])
+            self.assertEqual(local.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(app.parse_conf(backup)[0]["value"], "old")
+
+    def test_backup_is_git_ignored(self):
+        result = subprocess.run(
+            [
+                "git",
+                "check-ignore",
+                "-q",
+                "--no-index",
+                "firmware/zephyr/astro_mcu_software/local.conf.bak",
+            ],
+            cwd=app.REPO_ROOT,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0)
+
+    async def test_ignore_warning_checks_the_backup_as_well(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(
+                ["git", "init", "-q", str(root)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            (root / ".gitignore").write_text("local.conf\n")
+            settings = {**app.DEFAULTS, "fw_dir": str(root)}
+            items = [{"key": "CONFIG_EXAMPLE", "value": "test"}]
+            self.assertFalse((await app.write_conf(settings, items))["gitignored"])
+            (root / ".gitignore").write_text("local.conf\nlocal.conf.bak\n")
+            self.assertTrue((await app.write_conf(settings, items))["gitignored"])
 
     async def test_old_profile_does_not_replace_firmware_and_invalid_snapshot_is_rejected(
         self,
@@ -306,10 +513,10 @@ class FirmwareProfileTest(unittest.IsolatedAsyncioTestCase):
             firmware_dir.mkdir()
             local = firmware_dir / "local.conf"
             local.write_text('CONFIG_EXAMPLE="original"\n')
-            settings = {**app.DEFAULTS, "fw_dir": str(firmware_dir)}
+            settings = dict(app.DEFAULTS)
             with patch.object(app, "CFG", root / "settings.json"), patch.object(
                 app, "PROFILES", root / "profiles.json"
-            ):
+            ), patch.object(app, "firmware_path", return_value=firmware_dir):
                 old = app.save_profile({"name": "old", "settings": settings})
                 result = await app.load_profile(old["id"])
                 self.assertIsNone(result["firmware"])
@@ -329,23 +536,28 @@ class FirmwareProfileTest(unittest.IsolatedAsyncioTestCase):
                     )
                 self.assertEqual(len(app.get_profiles()), 1)
 
-    async def test_profile_reads_the_selected_firmware_path(self):
+    async def test_profile_read_uses_this_checkout_and_rejects_other_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("active", "selected"):
-                target = root / name
-                target.mkdir()
-                (target / "local.conf.example").write_text(f'CONFIG_EXAMPLE="{name}"\n')
-            settings = {**app.DEFAULTS, "fw_dir": str(root / "selected")}
-            with patch.object(app, "CFG", root / "settings.json"):
-                app.put_settings({"fw_dir": str(root / "active")})
+            target = root / app.DEFAULTS["fw_dir"]
+            target.mkdir(parents=True)
+            (target / "local.conf.example").write_text('CONFIG_EXAMPLE="checkout"\n')
+            settings = {
+                key: value
+                for key, value in app.DEFAULTS.items()
+                if key not in app.FIXED_SETTINGS
+            }
+            with patch.object(app, "REPO_ROOT", root):
                 self.assertEqual(
                     app.read_conf_for_profile({"settings": settings})["items"][0][
                         "value"
                     ],
-                    "selected",
+                    "checkout",
                 )
-                self.assertEqual(app.get_settings()["fw_dir"], str(root / "active"))
+                with self.assertRaises(HTTPException):
+                    app.read_conf_for_profile(
+                        {"settings": {**settings, "fw_dir": str(root / "other")}}
+                    )
 
 
 class FoxgloveDeploymentTest(unittest.TestCase):
@@ -450,6 +662,7 @@ class DeploymentTimerTest(unittest.IsolatedAsyncioTestCase):
 
         class Process:
             returncode = None
+            pid = 123456
 
             def __init__(self):
                 self.stdout = self
@@ -457,9 +670,6 @@ class DeploymentTimerTest(unittest.IsolatedAsyncioTestCase):
             async def read(self, _size):
                 await stopped.wait()
                 return b""
-
-            def terminate(self):
-                stopped.set()
 
             async def wait(self):
                 self.returncode = -15
@@ -474,7 +684,14 @@ class DeploymentTimerTest(unittest.IsolatedAsyncioTestCase):
             "action": "deploy",
             "t": app.time.monotonic(),
         }
-        with patch.object(
+
+        def fake_killpg(_pid, sig):
+            if sig == signal.SIGTERM:
+                stopped.set()
+            else:
+                raise ProcessLookupError
+
+        with patch.object(app.os, "killpg", side_effect=fake_killpg), patch.object(
             app.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=Process())
         ), patch.dict(app.jobs, {"test": job}, clear=True):
             task = asyncio.create_task(app.run_job(job, ["fake"], "."))
@@ -484,6 +701,94 @@ class DeploymentTimerTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(job["done"])
             self.assertEqual(job["rc"], -15)
             self.assertGreaterEqual(job["ended"], job["t"])
+
+    async def test_cancel_before_spawn_does_not_start_a_command(self):
+        job = {"log": [], "done": False, "phase": "Starting"}
+        with patch.dict(app.jobs, {"test": job}, clear=True), patch.object(
+            app.asyncio, "create_subprocess_exec", new=AsyncMock()
+        ) as spawn:
+            await app.cancel("test")
+            await app.run_job(job, ["fake"], ".")
+            spawn.assert_not_awaited()
+            self.assertTrue(job["done"])
+            self.assertEqual(job["phase"], "Cancelled")
+
+    async def test_cancel_during_spawn_stops_the_started_process(self):
+        spawning = asyncio.Event()
+        release = asyncio.Event()
+        stopped = asyncio.Event()
+
+        class Process:
+            pid = 123456
+            returncode = None
+
+            def __init__(self):
+                self.stdout = self
+
+            async def read(self, _size):
+                await stopped.wait()
+                return b""
+
+            async def wait(self):
+                return -signal.SIGTERM
+
+        async def spawn(*_args, **_kwargs):
+            spawning.set()
+            await release.wait()
+            return Process()
+
+        def fake_killpg(_pid, sig):
+            if sig == signal.SIGTERM:
+                stopped.set()
+            else:
+                raise ProcessLookupError
+
+        job = {"log": [], "done": False, "phase": "Starting"}
+        with patch.dict(app.jobs, {"test": job}, clear=True), patch.object(
+            app.asyncio, "create_subprocess_exec", side_effect=spawn
+        ), patch.object(app.os, "killpg", side_effect=fake_killpg):
+            task = asyncio.create_task(app.run_job(job, ["fake"], "."))
+            await spawning.wait()
+            await app.cancel("test")
+            release.set()
+            await task
+            self.assertTrue(stopped.is_set())
+            self.assertEqual(job["phase"], "Cancelled")
+
+    async def test_cancel_stops_a_child_that_ignores_termination(self):
+        code = (
+            "import subprocess,sys,time; "
+            "subprocess.Popen([sys.executable,'-c',"
+            "'import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); "
+            'print("child ready",flush=True); time.sleep(60)\']); time.sleep(60)'
+        )
+        job = {
+            "log": [],
+            "pct": None,
+            "phase": "Starting",
+            "done": False,
+            "rc": None,
+            "action": "deploy",
+            "t": app.time.monotonic(),
+        }
+        with patch.dict(app.jobs, {"test": job}, clear=True):
+            task = asyncio.create_task(
+                app.run_job(job, [sys.executable, "-c", code], ".")
+            )
+            try:
+                deadline = app.time.monotonic() + 5
+                while "child ready" not in job["log"]:
+                    if task.done() or app.time.monotonic() > deadline:
+                        self.fail(f"child did not start: {job['log']}")
+                    await asyncio.sleep(0.01)
+                await app.cancel("test")
+                await asyncio.wait_for(task, timeout=8)
+                self.assertEqual(job["phase"], "Cancelled")
+                self.assertTrue(job["done"])
+            finally:
+                if not task.done():
+                    os.killpg(job["proc"].pid, signal.SIGKILL)
+                    await task
 
 
 class RealSenseDeploymentTest(unittest.TestCase):
@@ -575,7 +880,7 @@ class FirmwareDeviceTest(unittest.TestCase):
                 with self.assertRaises(HTTPException) as raised:
                     app.put_settings({"model": "burger", "extra_make": value})
                 self.assertEqual(raised.exception.status_code, 400)
-                self.assertIn("deployment profile", raised.exception.detail)
+                self.assertIn("fixed by the console", raised.exception.detail)
 
     def test_settings_reject_invalid_robot_model(self):
         with patch.object(app, "load", return_value=dict(app.DEFAULTS)):
@@ -587,19 +892,24 @@ class FirmwareDeviceTest(unittest.TestCase):
 
 
 class FirmwareActionTest(unittest.IsolatedAsyncioTestCase):
-    async def test_saved_conflicting_model_cannot_start_firmware_actions(self):
-        settings = {
-            **app.DEFAULTS,
-            "model": "burger",
-            "extra_make": "ROBOT_MODEL=waffle",
-        }
+    async def test_flash_actions_reject_a_different_firmware_path(self):
+        settings = {**app.DEFAULTS, "fw_dir": "/tmp/other-firmware", "flash": True}
         for action in ("deploy", "flash-usb"):
             with self.subTest(action=action), patch.object(
                 app, "load", return_value=settings
             ), patch.dict(app.jobs, {}, clear=True):
                 with self.assertRaises(HTTPException) as raised:
                     await app.run(action)
-                self.assertEqual(raised.exception.status_code, 400)
+                self.assertIn("firmware app path", raised.exception.detail)
+        app.validate_flash_path(dict(app.DEFAULTS))
+
+    async def test_old_build_options_are_not_passed_to_deploy(self):
+        settings = app.normalize_settings(
+            {**app.DEFAULTS, "extra_make": "ROBOT_MODEL=waffle BUILD_JOBS=2"}
+        )
+        args = app.COMMANDS["deploy"][1](settings)
+        self.assertNotIn("BUILD_JOBS=2", args)
+        self.assertEqual(settings["_ignored_options"], ["extra_make"])
 
 
 class VersionQueryTest(unittest.IsolatedAsyncioTestCase):
