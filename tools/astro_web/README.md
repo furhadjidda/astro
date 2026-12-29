@@ -14,6 +14,8 @@ default run command because it does not provide user authentication.
   reports one.
 - **ROS 2 inspection**: list nodes and typed topics, inspect topic metadata,
   measure publish rate, and echo one message.
+- **Serial monitor**: start and stop a read-only stream of the RAK's USB
+  serial output through the configured Pi.
 - **Deployment profile**: configure the robot host/IP, SSH user, robot model,
   RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, and
   RealSense D455.
@@ -214,6 +216,36 @@ enter the micro-ROS agent and Wi-Fi values, and choose **Write local.conf**.
 The UI writes the file from the example template and
 reports whether Git ignores it. Rebuild and reflash firmware after changing
 these settings. Never commit Wi-Fi credentials.
+
+### Monitor RAK serial output
+
+Save the target Pi and SSH user in **Deploy**, then open **Serial**. Enter the
+device path as seen on the Pi and the same baud rate used in Minicom; the
+initial device comes from the deployment profile and the baud defaults to
+115200. The monitor uses 8 data bits, no parity and one stop bit. It requires
+Python 3 on the Pi and permission for the SSH user to open the serial device.
+Click **Start monitor**, then **Stop monitor** when finished. **Clear output**
+clears the browser display, which retains at most 200,000 characters and 5,000
+lines; output is not saved to a log file by this feature. Like Astromon, the
+display colors lines containing `err` red, `dbg` cyan, and `inf` yellow, in
+that priority order. Drag the bottom of the output area to resize it. Scroll
+up to pause automatic following; scroll back to the bottom to resume. Older
+output is still discarded at the display limits while following is paused.
+
+This is a read-only monitor, not Minicom: it neither starts or stops an
+existing Minicom process nor sends input to the board. Close Minicom and any
+other reader first. Never open a serial device that is in use by micro-ROS or
+another robot process; the monitor cannot reliably detect all existing users.
+Opening the port may reset the board. Stop monitoring before flashing.
+
+One monitor can run per console server. Switching console tabs leaves it
+running; stopping it, closing the browser tab, or using **Exit** requests
+release of the port. The target is captured at start, so changing profiles
+does not move an active stream. A lost connection also causes the remote
+reader to stop after missed heartbeats, but cleanup after a crash or network
+failure is best effort and may be delayed. Confirm the port is free on the Pi
+before reconnecting or flashing. Serial output may contain sensitive data;
+avoid sharing it inadvertently.
 
 ## API and security notes
 

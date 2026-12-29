@@ -4,10 +4,12 @@ import io
 import json
 import os
 import runpy
+import shlex
 import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import types
 import unittest
 from pathlib import Path
@@ -1003,6 +1005,151 @@ class VersionQueryTest(unittest.IsolatedAsyncioTestCase):
                 result = await app.model_query()
                 self.assertIsNone(result["value"])
                 self.assertIn(detail, result["detail"])
+
+
+class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.master, self.slave = os.openpty()
+        self.device = os.ttyname(self.slave)
+        self.original = termios.tcgetattr(self.slave)
+        self.spawn = asyncio.create_subprocess_exec
+        self.processes = []
+
+    async def asyncTearDown(self):
+        await app.stop_serial_session()
+        os.close(self.master)
+        os.close(self.slave)
+
+    async def start_monitor(self):
+        async def local_ssh(*args, **kwargs):
+            process = await self.spawn(*shlex.split(args[-1]), **kwargs)
+            self.processes.append(process)
+            return process
+
+        with patch.object(app, "load", return_value=app.DEFAULTS.copy()), patch.object(
+            app.asyncio, "create_subprocess_exec", side_effect=local_ssh
+        ):
+            response = await app.serial_stream({"device": self.device, "baud": 115200})
+            iterator = response.body_iterator
+            connecting = json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
+            connected = json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
+        self.assertIn("ubuntu@pi.local", connecting["value"])
+        self.assertEqual(connected["type"], "status", connected)
+        self.assertIn(self.device, connected["value"])
+        return iterator
+
+    async def test_streams_output_and_stop_releases_port_and_restores_settings(self):
+        iterator = await self.start_monitor()
+        with self.assertRaises(OSError):
+            os.open(self.device, os.O_RDONLY | os.O_NOCTTY)
+        os.write(self.master, b"RAK hello\n")
+        message = json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
+        self.assertEqual(message, {"type": "data", "value": "RAK hello\n"})
+        await asyncio.wait_for(app.serial_stop(), 6)
+        self.assertEqual(json.loads(await iterator.__anext__())["type"], "end")
+        await iterator.aclose()
+        self.assertEqual(self.processes[0].returncode, 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.original)
+        fd = os.open(self.device, os.O_RDONLY | os.O_NOCTTY)
+        os.close(fd)
+
+    async def test_browser_disconnect_and_console_exit_stop_the_reader(self):
+        iterator = await self.start_monitor()
+        session = app.serial_session
+        await iterator.aclose()
+        await asyncio.wait_for(session["task"], 6)
+        self.assertEqual(self.processes[-1].returncode, 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.original)
+
+        iterator = await self.start_monitor()
+        tasks = BackgroundTasks()
+        with patch.dict(app.jobs, {}, clear=True):
+            await asyncio.wait_for(app.exit_console(tasks), 6)
+        self.assertEqual(self.processes[-1].returncode, 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.original)
+        await iterator.aclose()
+
+    async def test_http_disconnect_closes_the_remote_reader(self):
+        async def local_ssh(*args, **kwargs):
+            process = await self.spawn(*shlex.split(args[-1]), **kwargs)
+            self.processes.append(process)
+            return process
+
+        incoming, outgoing = asyncio.Queue(), asyncio.Queue()
+        body = json.dumps({"device": self.device, "baud": 115200}).encode()
+        incoming.put_nowait({"type": "http.request", "body": body, "more_body": False})
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/serial/stream",
+            "raw_path": b"/api/serial/stream",
+            "query_string": b"",
+            "root_path": "",
+            "server": ("127.0.0.1", 8000),
+            "client": ("127.0.0.1", 12345),
+            "headers": [
+                (b"host", b"127.0.0.1:8000"),
+                (b"content-type", b"application/json"),
+                (b"x-astro-request", b"1"),
+            ],
+        }
+        with patch.object(app, "load", return_value=app.DEFAULTS.copy()), patch.object(
+            app.asyncio, "create_subprocess_exec", side_effect=local_ssh
+        ):
+            request = asyncio.create_task(app.app(scope, incoming.get, outgoing.put))
+            while True:
+                message = await asyncio.wait_for(outgoing.get(), 3)
+                if b"Listening on" in message.get("body", b""):
+                    break
+            session = app.serial_session
+            incoming.put_nowait({"type": "http.disconnect"})
+            await asyncio.wait_for(request, 3)
+            await asyncio.wait_for(session["task"], 6)
+        self.assertEqual(self.processes[0].returncode, 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.original)
+
+    async def test_rejects_bad_inputs_and_a_second_monitor(self):
+        for body in (
+            {"device": "/dev/../etc/passwd", "baud": 115200},
+            {"device": "/dev/ttyUSB0;echo bad", "baud": 115200},
+            {"device": "/dev/ttyUSB0", "baud": True},
+            {"device": "/dev/ttyUSB0", "baud": 12345},
+        ):
+            with self.subTest(body=body), self.assertRaises(HTTPException) as raised:
+                await app.serial_stream(body)
+            self.assertEqual(raised.exception.status_code, 400)
+        iterator = await self.start_monitor()
+        with self.assertRaises(HTTPException) as raised:
+            await app.serial_stream({"device": self.device, "baud": 115200})
+        self.assertEqual(raised.exception.status_code, 409)
+        await iterator.aclose()
+
+    async def test_remote_open_failure_is_reported(self):
+        async def local_ssh(*args, **kwargs):
+            process = await self.spawn(*shlex.split(args[-1]), **kwargs)
+            self.processes.append(process)
+            return process
+
+        with patch.object(app, "load", return_value=app.DEFAULTS.copy()), patch.object(
+            app.asyncio, "create_subprocess_exec", side_effect=local_ssh
+        ):
+            response = await app.serial_stream(
+                {"device": "/dev/astro-serial-not-present", "baud": 115200}
+            )
+            iterator = response.body_iterator
+            messages = [
+                json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
+                for _ in range(3)
+            ]
+        self.assertEqual(
+            [message["type"] for message in messages], ["status", "error", "end"]
+        )
+        self.assertIn("astro-serial-not-present", messages[1]["value"])
+        self.assertIsNone(app.serial_session)
+        await iterator.aclose()
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import tempfile
 import time
 import uuid
 from asyncio.subprocess import PIPE, STDOUT
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -56,7 +57,15 @@ HOST_RE, USER_RE, TOPIC_RE, NAMESPACE_RE = (
     )
 )
 FIRMWARE_DEVICES = {"/dev/rak_19007_esp32s3", "/dev/rak_19001_esp32s3"}
-app = FastAPI()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    yield
+    await stop_serial_session()
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -463,6 +472,198 @@ async def diagnostics_stream():
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# -------------------------------------------------------------- serial monitor
+SERIAL_BAUDS = {9600, 19200, 38400, 57600, 115200, 230400}
+SERIAL_DEVICE_RE = re.compile(r"^/dev/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$")
+serial_session = None
+
+
+def serial_event(session, kind, value):
+    event = {"type": kind, "value": value}
+    try:
+        session["queue"].put_nowait(event)
+    except asyncio.QueueFull:
+        while not session["queue"].empty():
+            session["queue"].get_nowait()
+        session["queue"].put_nowait(
+            {"type": "error", "value": "Serial output exceeded the browser buffer"}
+        )
+        if kind == "end":
+            session["queue"].put_nowait(event)
+        session["stop"].set()
+
+
+async def serial_heartbeat(process):
+    while True:
+        process.stdin.write(b".")
+        await process.stdin.drain()
+        await asyncio.sleep(1)
+
+
+async def run_serial_session(session, settings, device, baud):
+    global serial_session
+    process = None
+    heartbeat = None
+    reader = None
+    stopped = None
+    try:
+        try:
+            await asyncio.wait_for(session["attached"].wait(), 5)
+        except asyncio.TimeoutError:
+            serial_event(session, "error", "Serial stream was not attached")
+            return
+        if session["stop"].is_set():
+            return
+        script = (ROOT / "serial_reader.py").read_text()
+        command = f"python3 -u -c {shlex.quote(script)} {shlex.quote(device)} {baud}"
+        process = await asyncio.create_subprocess_exec(
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            "-o",
+            "ServerAliveInterval=5",
+            "-o",
+            "ServerAliveCountMax=2",
+            f"{settings['user']}@{settings['host']}",
+            command,
+            stdin=PIPE,
+            stdout=PIPE,
+            stderr=STDOUT,
+        )
+        heartbeat = asyncio.create_task(serial_heartbeat(process))
+        stopped = asyncio.create_task(session["stop"].wait())
+        while not session["stop"].is_set():
+            reader = asyncio.create_task(process.stdout.readline())
+            done, _ = await asyncio.wait(
+                (reader, stopped, heartbeat), return_when=asyncio.FIRST_COMPLETED
+            )
+            if stopped in done:
+                break
+            if heartbeat in done:
+                heartbeat.result()
+            line = reader.result()
+            reader = None
+            if not line:
+                if not session["stop"].is_set():
+                    serial_event(session, "error", "Serial connection closed")
+                break
+            try:
+                message = json.loads(line)
+                if (
+                    not isinstance(message, dict)
+                    or message.get("type") not in ("status", "data", "error")
+                    or not isinstance(message.get("value"), str)
+                ):
+                    raise ValueError("invalid serial response")
+            except (ValueError, UnicodeDecodeError):
+                serial_event(session, "error", line.decode(errors="replace").strip())
+                break
+            value = message["value"]
+            if message["type"] == "status":
+                value = f"{settings['user']}@{settings['host']}: {value}"
+            serial_event(session, message["type"], value)
+            if message["type"] == "error":
+                break
+    except (OSError, ValueError) as exc:
+        serial_event(session, "error", str(exc))
+    finally:
+        for task in (reader, stopped, heartbeat):
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(
+            *(task for task in (reader, stopped, heartbeat) if task is not None),
+            return_exceptions=True,
+        )
+        if process is not None:
+            process.stdin.close()
+            try:
+                await asyncio.wait_for(process.wait(), 4)
+            except asyncio.TimeoutError:
+                if process.returncode is None:
+                    process.kill()
+                await process.wait()
+                session["cleanup_error"] = (
+                    "SSH did not close cleanly; remote cleanup may be delayed"
+                )
+                serial_event(session, "error", session["cleanup_error"])
+            if session["stop"].is_set() and process.returncode not in (0, None):
+                if "cleanup_error" not in session:
+                    session["cleanup_error"] = (
+                        f"Serial reader exited with code {process.returncode}; "
+                        "remote cleanup could not be confirmed"
+                    )
+                    serial_event(session, "error", session["cleanup_error"])
+        serial_event(session, "end", "Serial monitor stopped")
+        if serial_session is session:
+            serial_session = None
+
+
+async def stop_serial_session():
+    session = serial_session
+    if session is not None:
+        session["stop"].set()
+        await session["task"]
+        if session.get("cleanup_error"):
+            raise HTTPException(502, session["cleanup_error"])
+
+
+@app.post("/api/serial/stream")
+async def serial_stream(body: dict):
+    global serial_session
+    if serial_session is not None:
+        raise HTTPException(409, "A serial monitor is already running")
+    device, baud = body.get("device"), body.get("baud")
+    if (
+        not isinstance(device, str)
+        or not SERIAL_DEVICE_RE.fullmatch(device)
+        or any(part in (".", "..") for part in device.split("/"))
+        or len(device) > 255
+    ):
+        raise HTTPException(400, "Invalid serial device path")
+    if not isinstance(baud, int) or isinstance(baud, bool) or baud not in SERIAL_BAUDS:
+        raise HTTPException(400, "Unsupported serial baud rate")
+    settings = load()
+    validate_settings(settings)
+    session = {
+        "stop": asyncio.Event(),
+        "attached": asyncio.Event(),
+        "queue": asyncio.Queue(maxsize=256),
+    }
+    serial_session = session
+    serial_event(
+        session, "status", f"Connecting to {settings['user']}@{settings['host']}..."
+    )
+    session["task"] = asyncio.create_task(
+        run_serial_session(session, settings, device, baud)
+    )
+
+    async def events():
+        session["attached"].set()
+        try:
+            while True:
+                event = await session["queue"].get()
+                yield json.dumps(event) + "\n"
+                if event["type"] == "end":
+                    break
+        finally:
+            session["stop"].set()
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/serial/stop")
+async def serial_stop():
+    await stop_serial_session()
+    return {"ok": True}
 
 
 @app.get("/api/ros/nodes")
@@ -876,10 +1077,16 @@ def dashboard_script():
     return FileResponse(ROOT / "static/dashboard.js", media_type="text/javascript")
 
 
+@app.get("/serial.js")
+def serial_script():
+    return FileResponse(ROOT / "static/serial.js", media_type="text/javascript")
+
+
 @app.post("/api/exit")
 async def exit_console(background_tasks: BackgroundTasks):
     if any(not job["done"] for job in jobs.values()):
         raise HTTPException(409, "Wait for or cancel the running job before exiting")
+    await stop_serial_session()
     background_tasks.add_task(os.kill, os.getpid(), signal.SIGINT)
     return {"ok": True}
 
