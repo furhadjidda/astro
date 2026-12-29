@@ -22,6 +22,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -327,7 +328,7 @@ class OdometryNode : public rclcpp::Node {
      * @param ticks Output position, updated only on success.
      * @return Whether the read succeeded.
      */
-    bool readTicks(int motor_id, int& ticks) {
+    bool readTicks(int motor_id, uint32_t& ticks) {
         uint32_t position = 0;
         uint8_t packet_error = 0;
         int dxl_comm_result = packet_handler_->read4ByteTxRx(port_handler_, motor_id, 132, &position, &packet_error);
@@ -336,31 +337,20 @@ class OdometryNode : public rclcpp::Node {
                          packet_handler_->getTxRxResult(dxl_comm_result), packet_error);
             return false;
         }
-        ticks = static_cast<int>(position);
+        ticks = position;
         return true;
     }
 
     /**
-     * @brief Calculate the difference between the current and previous tick counts,
-     *        accounting for wrap-around in a circular encoder.
-     *
-     * This function computes the difference between the current and previous tick
-     * counts of an encoder. If the difference exceeds half the number of ticks per
-     * revolution (TICKS_PER_REV), it adjusts the difference to account for the
-     * wrap-around effect of the circular encoder.
+     * @brief Calculate the signed difference between continuous 32-bit positions.
      *
      * @param current_ticks The current tick count from the encoder.
      * @param prev_ticks The previous tick count from the encoder.
-     * @return The adjusted tick difference, accounting for wrap-around.
+     * @return The tick difference, assuming movement is less than 2^31 ticks.
      */
-    int calculateTickDifference(int current_ticks, int prev_ticks) {
-        int diff = current_ticks - prev_ticks;
-        if (diff > TICKS_PER_REV / 2) {
-            diff -= TICKS_PER_REV;
-        } else if (diff < -TICKS_PER_REV / 2) {
-            diff += TICKS_PER_REV;
-        }
-        return diff;
+    int64_t calculateTickDifference(uint32_t current_ticks, uint32_t prev_ticks) {
+        const uint32_t diff = current_ticks - prev_ticks;
+        return diff < 0x80000000u ? static_cast<int64_t>(diff) : static_cast<int64_t>(diff) - (int64_t{1} << 32);
     }
 
     /**
@@ -514,20 +504,27 @@ class OdometryNode : public rclcpp::Node {
      */
     void updateOdometry() {
         // Read encoder values
-        int left_ticks = 0;
-        int right_ticks = 0;
+        uint32_t left_ticks = 0;
+        uint32_t right_ticks = 0;
         const bool left_valid = readTicks(DXL_ID_LEFT, left_ticks);
         const bool right_valid = readTicks(DXL_ID_RIGHT, right_ticks);
         if (!left_valid || !right_valid) {
             return;
         }
         const auto now = std::chrono::steady_clock::now();
+        if (!encoder_baseline_valid_) {
+            prev_left_ticks_ = left_ticks;
+            prev_right_ticks_ = right_ticks;
+            last_odom_time_ = now;
+            encoder_baseline_valid_ = true;
+            return;
+        }
         const double elapsed = std::chrono::duration<double>(now - last_odom_time_).count();
         last_odom_time_ = now;
 
         // Calculate distances
-        int left_ticks_diff = calculateTickDifference(left_ticks, prev_left_ticks_);
-        int right_ticks_diff = calculateTickDifference(right_ticks, prev_right_ticks_);
+        int64_t left_ticks_diff = calculateTickDifference(left_ticks, prev_left_ticks_);
+        int64_t right_ticks_diff = calculateTickDifference(right_ticks, prev_right_ticks_);
         right_ticks_diff = -right_ticks_diff;  // Reverse direction
         prev_left_ticks_ = left_ticks;
         prev_right_ticks_ = right_ticks;
@@ -618,7 +615,8 @@ class OdometryNode : public rclcpp::Node {
 
     double wheel_separation_, wheel_radius_;
     float x_, y_, theta_;
-    int prev_left_ticks_, prev_right_ticks_;
+    uint32_t prev_left_ticks_, prev_right_ticks_;
+    bool encoder_baseline_valid_ = false;
 };
 
 // Main function to initialize and run the ROS 2 node

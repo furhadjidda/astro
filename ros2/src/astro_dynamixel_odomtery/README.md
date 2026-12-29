@@ -59,11 +59,14 @@ before disabling torque. Serial communication and other callbacks can delay
 the watchdog; it cannot stop a motor if communication is lost, the process is
 killed, or power fails. Use an independent hardware safety stop.
 
-If either encoder read fails, the driver skips odometry and TF publication and
-keeps both previous encoder baselines. On recovery, reported velocity is
-averaged over the time since the last successful pair of readings. Long gaps
-can make encoder wrap-around ambiguous, so recovered position is not
-guaranteed to be accurate.
+The first successful encoder pair establishes the baseline without publishing
+odometry. The [XL430's continuous 32-bit positions](https://emanual.robotis.com/docs/en/dxl/x/xl430-w250/#present-position132)
+are used to measure movement, including multiple turns. If either encoder read fails, the driver skips
+odometry and TF publication and keeps both previous encoder baselines. On
+recovery, reported velocity is averaged over the time since the last successful
+pair of readings. The position difference assumes less than 2^31 ticks of travel
+between successful pairs. An actuator reboot or position reset between readings
+cannot be distinguished from movement and can make recovered odometry invalid.
 
 ### Motor diagnostics
 

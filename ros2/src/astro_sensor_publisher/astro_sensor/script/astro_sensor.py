@@ -1,3 +1,4 @@
+from copy import deepcopy
 from signal import SIGINT, signal
 
 import rclpy
@@ -66,7 +67,7 @@ class SensorSynchronization(Node):
     def gnss_callback(self, msg: NavSatFix):
         now = self.get_clock().now().to_msg()
 
-        gnss_out = NavSatFix()
+        gnss_out = deepcopy(msg)
         gnss_out.header.stamp = now
         self.gnss_publisher.publish(gnss_out)
 

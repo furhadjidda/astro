@@ -145,3 +145,43 @@ TEST_F(DriverSafety, FailedEncoderPairDoesNotPublishOrAdvanceEitherBaseline) {
     EXPECT_GT(recovered.twist.twist.linear.x, 0.0);
     EXPECT_LT(recovered.twist.twist.linear.x, expected_distance / 0.3);
 }
+
+TEST_F(DriverSafety, FirstValidEncoderPairEstablishesBaseline) {
+    dynamixel::motors[1].position = 10000;
+    dynamixel::motors[2].position = static_cast<uint32_t>(-8000);
+    dynamixel::motors[2].read_failure = true;
+    spinFor(150ms);
+    EXPECT_TRUE(received.empty());
+
+    dynamixel::motors[2].read_failure = false;
+    spinFor(250ms);
+    ASSERT_FALSE(received.empty());
+    EXPECT_NEAR(received.back().pose.pose.position.x, 0.0, 1e-8);
+    EXPECT_NEAR(received.back().pose.pose.orientation.z, 0.0, 1e-8);
+    EXPECT_NEAR(received.back().twist.twist.linear.x, 0.0, 1e-8);
+    EXPECT_NEAR(received.back().twist.twist.angular.z, 0.0, 1e-8);
+}
+
+TEST_F(DriverSafety, MultiTurnDisplacementAcrossSignedBoundarySurvivesReadFailure) {
+    dynamixel::motors[1].position = 0x7ffffff0u;
+    dynamixel::motors[2].position = 0x80000010u;
+    spinFor(250ms);
+    ASSERT_FALSE(received.empty());
+    const double initial_x = received.back().pose.pose.position.x;
+
+    dynamixel::motors[2].read_failure = true;
+    dynamixel::motors[1].position += 3000u;
+    dynamixel::motors[2].position -= 3000u;
+    spinFor(150ms);
+    const auto count = received.size();
+    dynamixel::motors[2].read_failure = false;
+    spinFor(150ms);
+    ASSERT_GT(received.size(), count);
+    const double distance = 2.0 * M_PI * 0.033 * 3000.0 / 4096.0;
+    EXPECT_NEAR(received.back().pose.pose.position.x - initial_x, distance, 1e-6);
+
+    dynamixel::motors[1].position -= 6000u;
+    dynamixel::motors[2].position += 6000u;
+    spinFor(150ms);
+    EXPECT_NEAR(received.back().pose.pose.position.x - initial_x, -distance, 1e-6);
+}
