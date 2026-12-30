@@ -23,6 +23,10 @@ DESCRIPTION_LAUNCHES = (
     ROS2 / "src/robot_bringup/launch/robot_base.launch.py",
     DESCRIPTION / "launch/astro_robot_description.launch.py",
 )
+SLAM_LAUNCHES = (
+    ROS2 / "src/astro_cartographer/launch/cartographer.launch.py",
+    ROS2 / "src/astro_slam/launch/astro_slam.launch.py",
+)
 
 
 class Action:
@@ -89,6 +93,7 @@ class RobotModelTest(unittest.TestCase):
                 LaunchConfiguration=LaunchConfiguration,
                 PathJoinSubstitution=Action,
                 PythonExpression=PythonExpression,
+                ThisLaunchFileDir=Action,
             ),
             "launch.launch_description_sources": module(
                 "launch.launch_description_sources",
@@ -262,6 +267,62 @@ class RobotModelTest(unittest.TestCase):
             ["robot2/base_link", "robot2/base_footprint"],
         )
         self.assertEqual(static_tf.kwargs["package"], "tf2_ros")
+
+    def test_slam_launches_share_robot_namespace_and_lua_frame_prefix(self):
+        """Check both SLAM launchers namespace nodes and Cartographer frames."""
+        with patch.dict(
+            os.environ,
+            {"ASTRO_ROBOT_NAMESPACE": "robot2"},
+            clear=True,
+        ):
+            for path in SLAM_LAUNCHES:
+                with self.subTest(path=path):
+                    description = self.load_launch(path).generate_launch_description()
+                    group = next(
+                        action
+                        for action in description.actions
+                        if action.kwargs.get("actions")
+                    )
+                    namespace_action = group.kwargs["actions"][0]
+                    self.assertEqual(
+                        namespace_action.args[0].perform({}),
+                        "robot2",
+                    )
+                    cartographer = next(
+                        action
+                        for action in group.kwargs["actions"]
+                        if action.kwargs.get("package") == "cartographer_ros"
+                    )
+                    self.assertEqual(
+                        cartographer.kwargs["additional_env"][
+                            "ASTRO_ROBOT_NAMESPACE"
+                        ].perform({}),
+                        "robot2",
+                    )
+                    lua_config = path.parent.parent / "config/astro_lds_2d.lua"
+                    self.assertIn(
+                        'os.getenv("ASTRO_ROBOT_NAMESPACE")',
+                        lua_config.read_text(),
+                    )
+
+    def test_slam_launch_connects_filtered_imu_to_cartographer(self):
+        """Check the filtered IMU output is connected to Cartographer."""
+        path = SLAM_LAUNCHES[1]
+        description = self.load_launch(path).generate_launch_description()
+        group = next(
+            action for action in description.actions if action.kwargs.get("actions")
+        )
+        cartographer = next(
+            action
+            for action in group.kwargs["actions"]
+            if action.kwargs.get("package") == "cartographer_ros"
+        )
+        self.assertIn(("imu", "imu/data"), cartographer.kwargs["remappings"])
+        lua_config = path.parent.parent / "config/astro_lds_2d.lua"
+        self.assertIn(
+            "TRAJECTORY_BUILDER_2D.use_imu_data = true",
+            lua_config.read_text(),
+        )
 
     def test_bringup_selects_the_configured_microros_agent(self):
         """Check the selected micro-ROS transport enables only its matching agent."""

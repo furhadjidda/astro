@@ -14,6 +14,7 @@ robot-specific sensors and drive hardware.
 |---|---|
 | Set up a checkout and deploy a robot | [Getting started](01-getting-started.md) |
 | Select or adapt a model; understand compilation and deployment | [Robot models and builds](robot-models.md) |
+| Start and validate laser-based SLAM | [SLAM guide](slam.md) |
 | Operate from a browser | [Astro Fleet Console](../tools/astro_web/README.md) |
 | Run RViz or rqt on the host | [Distrobox GUI setup](../ros2/README.md#run-rviz-and-rqt-in-distrobox) |
 | Run individual scripts | [Standalone tools](tools.md) |

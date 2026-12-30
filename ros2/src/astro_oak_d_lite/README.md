@@ -32,6 +32,11 @@ and `rs_compat:=False`, the topics include `/oak/rgb/image_raw`,
 `/oak/rgb/camera_info`, `/oak/stereo/image_raw`, `/oak/stereo/camera_info`,
 and (RGBD only) `/oak/rgbd/points`. Check them with `ros2 topic list`.
 
+The current Astro `astro_slam` and `astro_cartographer` packages are configured
+for 2D `LaserScan` input and do not consume these RGBD topics. Use an
+RGBD-capable SLAM package for the OAK-D stream; see the
+[Astro SLAM guide](../../../docs/slam.md).
+
 Both profiles default to 640x400 at 10 FPS for conservative USB bandwidth.
 For application-specific resolution, frame rate, exposure, or depth settings,
 copy the selected YAML profile and pass `params_file:=/absolute/path/camera.yaml`.
