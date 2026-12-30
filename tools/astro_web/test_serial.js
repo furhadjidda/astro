@@ -9,6 +9,7 @@ class Element {
         this.children = [];
         this.text = "";
         this.className = "";
+        this.style = {};
     }
     get textContent() {
         return this.children.length ? this.children.map(child => child.textContent).join("") : this.text;
@@ -37,15 +38,26 @@ function monitor() {
         serialStart: {},
         serialStop: {},
         serialStatus: {},
+        serialLogMessage: {},
+        serialLogsStatus: {},
+        serialLogs: new Element(),
+        containerOutput: new Element(),
+        containerStart: {},
+        containerStop: {},
+        containerStatus: {},
+        containerLogMessage: {},
+        containerLogsStatus: {},
+        containerLogs: new Element(),
     };
     const context = {
         $: id => elements[id],
         window: {addEventListener() {}},
         document: {createElement: () => new Element()},
+        api: async () => [],
         AbortController, TextDecoder, Number, JSON,
     };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "static/serial.js"), "utf8") +
-        "\nglobalThis.start = startSerial; globalThis.stop = stopSerial; globalThis.message = serialMessage; globalThis.clear = clearSerial;", context);
+        "\nglobalThis.start = startSerial; globalThis.stop = stopSerial; globalThis.message = serialMessage; globalThis.clear = clearSerial; globalThis.refreshLogs = refreshSerialLogs; globalThis.container = containerMonitor;", context);
     return {context, elements};
 }
 
@@ -142,4 +154,62 @@ test("stop calls the backend and preserves a stream error", async () => {
     release({done: true});
     await running;
     assert.equal(elements.serialStatus.textContent, "Error: Port disconnected");
+});
+
+test("shows the saved session and downloadable logs without interpreting filenames as HTML", async () => {
+    const {context, elements} = monitor();
+    const name = "20261229T194000123456Z_0123456789abcdef0123456789abcdef.log";
+    context.message({type: "log", value: name});
+    assert.equal(elements.serialLogMessage.textContent, `Saving session to ${name}`);
+    context.api = async url => {
+        assert.equal(url, "/api/serial/logs");
+        return [{name, bytes: 123}];
+    };
+    await context.refreshLogs();
+    const link = elements.serialLogs.firstChild.firstChild;
+    assert.equal(link.href, `/api/serial/logs/${name}`);
+    assert.equal(link.download, name);
+    assert.equal(link.textContent, `${name} (123 bytes)`);
+    context.api = async () => { throw Error("Read failed"); };
+    await context.refreshLogs();
+    assert.equal(elements.serialLogsStatus.textContent, "Could not load saved logs: Read failed");
+});
+
+test("ROS logs use their own controls, archive, severity colors and scroll following", async () => {
+    const {context, elements} = monitor();
+    const bytes = new TextEncoder().encode(
+        '{"type":"log","value":"ros.log"}\n' +
+        '{"type":"data","value":"[INFO] Ready\\n[WARN] Slow\\n[DEBUG] Detail\\n[ERROR] Failed\\n"}\n' +
+        '{"type":"end","value":"ROS logs stopped"}\n'
+    );
+    let sent = false;
+    context.fetch = async (url, options) => {
+        assert.equal(url, "/api/container/stream");
+        assert.deepEqual(JSON.parse(options.body), {});
+        return {ok: true, body: {getReader: () => ({read: async () => {
+            if (sent) return {done: true};
+            sent = true;
+            return {value: bytes, done: false};
+        }})}};
+    };
+    context.api = async url => {
+        assert.equal(url, "/api/container/logs");
+        return [{name: "ros.log", bytes: 10}];
+    };
+    await context.container.start();
+    assert.deepEqual(elements.containerOutput.children.map(line => line.className),
+        ["log-info", "serial-inf", "serial-dbg", "serial-err"]);
+    assert.equal(elements.serialOutput.textContent, "");
+    assert.equal(elements.containerStatus.textContent, "ROS logs stopped");
+    await context.container.refreshLogs();
+    assert.equal(elements.containerLogs.firstChild.firstChild.href, "/api/container/logs/ros.log");
+    const output = elements.containerOutput;
+    output.scrollHeight = 1000;
+    output.clientHeight = 300;
+    output.scrollTop = 100;
+    context.container.message({type: "data", value: "[INFO] new\n"});
+    assert.equal(output.scrollTop, 100);
+    output.scrollTop = 700;
+    context.container.message({type: "data", value: "[INFO] latest\n"});
+    assert.equal(output.scrollTop, 1000);
 });

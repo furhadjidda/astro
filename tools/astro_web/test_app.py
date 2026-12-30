@@ -1009,6 +1009,18 @@ class VersionQueryTest(unittest.IsolatedAsyncioTestCase):
 
 class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.log_temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.log_temp.cleanup)
+        self.log_dir = Path(self.log_temp.name) / "serial_logs"
+        self.log_patch = patch.object(app, "SERIAL_LOG_DIR", self.log_dir)
+        self.log_patch.start()
+        self.addCleanup(self.log_patch.stop)
+        self.container_log_dir = Path(self.log_temp.name) / "ros_logs"
+        self.container_log_patch = patch.object(
+            app, "CONTAINER_LOG_DIR", self.container_log_dir
+        )
+        self.container_log_patch.start()
+        self.addCleanup(self.container_log_patch.stop)
         self.master, self.slave = os.openpty()
         self.device = os.ttyname(self.slave)
         self.original = termios.tcgetattr(self.slave)
@@ -1016,11 +1028,11 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
         self.processes = []
 
     async def asyncTearDown(self):
-        await app.stop_serial_session()
+        await asyncio.gather(app.stop_serial_session(), app.stop_container_session())
         os.close(self.master)
         os.close(self.slave)
 
-    async def start_monitor(self):
+    async def start_monitor(self, saved=True):
         async def local_ssh(*args, **kwargs):
             process = await self.spawn(*shlex.split(args[-1]), **kwargs)
             self.processes.append(process)
@@ -1032,8 +1044,12 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
             response = await app.serial_stream({"device": self.device, "baud": 115200})
             iterator = response.body_iterator
             connecting = json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
+            log_event = json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
             connected = json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
         self.assertIn("ubuntu@pi.local", connecting["value"])
+        self.assertEqual(log_event["type"], "log")
+        if saved:
+            self.assertTrue((self.log_dir / log_event["value"]).exists())
         self.assertEqual(connected["type"], "status", connected)
         self.assertIn(self.device, connected["value"])
         return iterator
@@ -1045,6 +1061,13 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
         os.write(self.master, b"RAK hello\n")
         message = json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
         self.assertEqual(message, {"type": "data", "value": "RAK hello\n"})
+        logs = app.serial_logs()
+        self.assertEqual(len(logs), 1)
+        path = self.log_dir / logs[0]["name"]
+        self.assertTrue(path.read_text().endswith("RAK hello\n"))
+        self.assertIn(f"# Device: {self.device}; baud: 115200", path.read_text())
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.log_dir.stat().st_mode & 0o777, 0o700)
         await asyncio.wait_for(app.serial_stop(), 6)
         self.assertEqual(json.loads(await iterator.__anext__())["type"], "end")
         await iterator.aclose()
@@ -1052,6 +1075,19 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(termios.tcgetattr(self.slave), self.original)
         fd = os.open(self.device, os.O_RDONLY | os.O_NOCTTY)
         os.close(fd)
+        response = app.serial_log_download(path.name)
+        self.assertEqual(response.path, path)
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        await response(
+            {"type": "http", "method": "GET", "headers": []}, AsyncMock(), send
+        )
+        downloaded = b"".join(message.get("body", b"") for message in sent)
+        self.assertEqual(downloaded.decode(), path.read_text())
+        self.assertEqual(app.serial_logs()[0]["bytes"], len(downloaded))
 
     async def test_browser_disconnect_and_console_exit_stop_the_reader(self):
         iterator = await self.start_monitor()
@@ -1142,14 +1178,182 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
             iterator = response.body_iterator
             messages = [
                 json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
+                for _ in range(4)
+            ]
+        self.assertEqual(
+            [message["type"] for message in messages], ["status", "log", "error", "end"]
+        )
+        self.assertIn("astro-serial-not-present", messages[2]["value"])
+        self.assertIsNone(app.serial_session)
+        await iterator.aclose()
+
+    async def test_log_creation_failure_does_not_open_serial_port(self):
+        with patch.object(app, "load", return_value=app.DEFAULTS.copy()), patch.object(
+            app, "create_monitor_log", side_effect=OSError("Disk full")
+        ), patch.object(
+            app.asyncio, "create_subprocess_exec", new=AsyncMock()
+        ) as spawn:
+            response = await app.serial_stream({"device": self.device, "baud": 115200})
+            messages = [
+                json.loads(
+                    await asyncio.wait_for(response.body_iterator.__anext__(), 3)
+                )
                 for _ in range(3)
             ]
+        spawn.assert_not_called()
         self.assertEqual(
             [message["type"] for message in messages], ["status", "error", "end"]
         )
-        self.assertIn("astro-serial-not-present", messages[1]["value"])
+        self.assertIn("Disk full", messages[1]["value"])
         self.assertIsNone(app.serial_session)
+        await response.body_iterator.aclose()
+
+    async def test_log_write_failure_stops_and_closes_reader(self):
+        class FailingLog:
+            closed = False
+
+            def write(self, _value):
+                raise OSError("Disk full during write")
+
+            def flush(self):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        log = FailingLog()
+        with patch.object(app, "create_monitor_log", return_value=("failed.log", log)):
+            iterator = await self.start_monitor(saved=False)
+            os.write(self.master, b"RAK output\n")
+            error = json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
+            end = json.loads(await asyncio.wait_for(iterator.__anext__(), 6))
+        self.assertEqual(error["type"], "error")
+        self.assertIn("Disk full during write", error["value"])
+        self.assertEqual(end["type"], "end")
+        self.assertTrue(log.closed)
+        self.assertEqual(self.processes[0].returncode, 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.original)
         await iterator.aclose()
+
+    async def start_container_monitor(self, failure=False):
+        docker = Path(self.log_temp.name) / "docker"
+        docker.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, time\n"
+            "print(json.dumps(sys.argv[1:]), flush=True)\n"
+            "print(f'pid={os.getpid()}', flush=True)\n"
+            + (
+                "print('Docker unavailable', flush=True)\nsys.exit(3)\n"
+                if failure
+                else "print('[INFO] ROS ready', flush=True)\ntime.sleep(60)\n"
+            )
+        )
+        docker.chmod(0o700)
+
+        async def local_ssh(*args, **kwargs):
+            env = {**os.environ, "PATH": self.log_temp.name + ":" + os.environ["PATH"]}
+            process = await self.spawn(*shlex.split(args[-1]), env=env, **kwargs)
+            self.processes.append(process)
+            return process
+
+        with patch.object(app, "load", return_value=app.DEFAULTS.copy()), patch.object(
+            app.asyncio, "create_subprocess_exec", side_effect=local_ssh
+        ):
+            response = await app.container_stream()
+            iterator = response.body_iterator
+            messages = [
+                json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
+                for _ in range(3)
+            ]
+        self.assertEqual(
+            [message["type"] for message in messages], ["status", "log", "status"]
+        )
+        return iterator
+
+    async def test_container_logs_save_and_stop_only_the_viewer(self):
+        serial_iterator = await self.start_monitor()
+        serial = app.serial_session
+        iterator = await self.start_container_monitor()
+        output = ""
+        while "[INFO] ROS ready\n" not in output:
+            event = json.loads(await asyncio.wait_for(iterator.__anext__(), 3))
+            self.assertEqual(event["type"], "data", event)
+            output += event["value"]
+        lines = output.splitlines()
+        args = json.loads(lines[0])
+        self.assertEqual(args[:4], ["compose", "-p", "astro", "-f"])
+        self.assertEqual(args[4], str(Path.home() / "astro-robot/docker-compose.yml"))
+        self.assertEqual(
+            args[5:],
+            ["logs", "--follow", "--no-color", "--timestamps", "--tail", "100", "ros"],
+        )
+        child_pid = int(lines[1].split("=")[1])
+        with self.assertRaises(HTTPException) as raised:
+            await app.container_stream()
+        self.assertEqual(raised.exception.status_code, 409)
+        await asyncio.wait_for(app.container_stop(), 6)
+        self.assertIs(app.serial_session, serial)
+        self.assertIsNone(self.processes[0].returncode)
+        self.assertEqual(self.processes[1].returncode, 0)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
+        self.assertEqual(json.loads(await iterator.__anext__())["type"], "end")
+        logs = app.container_logs()
+        self.assertEqual(len(logs), 1)
+        path = self.container_log_dir / logs[0]["name"]
+        self.assertTrue(path.read_text().endswith(output))
+        self.assertEqual(app.container_log_download(path.name).path, path)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        await iterator.aclose()
+        await serial_iterator.aclose()
+
+    async def test_container_disconnect_and_console_exit_stop_viewers(self):
+        iterator = await self.start_container_monitor()
+        session = app.container_session
+        await iterator.aclose()
+        await asyncio.wait_for(session["task"], 6)
+        self.assertIsNone(app.container_session)
+        self.assertEqual(self.processes[-1].returncode, 0)
+        serial_iterator = await self.start_monitor()
+        iterator = await self.start_container_monitor()
+        with patch.dict(app.jobs, {}, clear=True):
+            await asyncio.wait_for(app.exit_console(BackgroundTasks()), 6)
+        self.assertIsNone(app.serial_session)
+        self.assertIsNone(app.container_session)
+        self.assertTrue(all(process.returncode == 0 for process in self.processes))
+        await iterator.aclose()
+        await serial_iterator.aclose()
+
+    async def test_container_failure_is_reported_and_partial_log_saved(self):
+        iterator = await self.start_container_monitor(failure=True)
+        messages = []
+        while True:
+            event = json.loads(await asyncio.wait_for(iterator.__anext__(), 6))
+            messages.append(event)
+            if event["type"] == "end":
+                break
+        errors = [event["value"] for event in messages if event["type"] == "error"]
+        self.assertTrue(any("docker exit 3" in error for error in errors), errors)
+        path = self.container_log_dir / app.container_logs()[0]["name"]
+        self.assertIn("Docker unavailable", path.read_text())
+        self.assertIsNone(app.container_session)
+        await iterator.aclose()
+
+    async def test_log_download_rejects_other_paths_and_symlinks(self):
+        self.assertEqual(app.serial_logs(), [])
+        for name in ("../settings.json", "settings.json", "missing.log"):
+            with self.subTest(name=name), self.assertRaises(HTTPException) as raised:
+                app.serial_log_download(name)
+            self.assertEqual(raised.exception.status_code, 404)
+        name, log = app.create_monitor_log(app.DEFAULTS, self.device, 115200)
+        log.close()
+        path = self.log_dir / name
+        path.unlink()
+        path.symlink_to(app.ROOT / "app.py")
+        self.assertEqual(app.serial_logs(), [])
+        with self.assertRaises(HTTPException) as raised:
+            app.serial_log_download(name)
+        self.assertEqual(raised.exception.status_code, 404)
 
 
 if __name__ == "__main__":

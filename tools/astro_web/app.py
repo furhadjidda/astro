@@ -12,6 +12,7 @@ import time
 import uuid
 from asyncio.subprocess import PIPE, STDOUT
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -62,7 +63,7 @@ FIRMWARE_DEVICES = {"/dev/rak_19007_esp32s3", "/dev/rak_19001_esp32s3"}
 @asynccontextmanager
 async def lifespan(_app):
     yield
-    await stop_serial_session()
+    await asyncio.gather(stop_serial_session(), stop_container_session())
 
 
 app = FastAPI(lifespan=lifespan)
@@ -477,10 +478,91 @@ async def diagnostics_stream():
 # -------------------------------------------------------------- serial monitor
 SERIAL_BAUDS = {9600, 19200, 38400, 57600, 115200, 230400}
 SERIAL_DEVICE_RE = re.compile(r"^/dev/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$")
+SERIAL_LOG_DIR = ROOT / "serial_logs"
+CONTAINER_LOG_DIR = ROOT / "ros_logs"
+SERIAL_LOG_RE = re.compile(r"^\d{8}T\d{12}Z_[0-9a-f]{32}\.log$")
 serial_session = None
+container_session = None
 
 
-def serial_event(session, kind, value):
+def create_monitor_log(settings, device, baud, container=False):
+    directory = CONTAINER_LOG_DIR if container else SERIAL_LOG_DIR
+    directory.mkdir(mode=0o700, exist_ok=True)
+    started = datetime.now(timezone.utc)
+    name = f"{started.strftime('%Y%m%dT%H%M%S%fZ')}_{uuid.uuid4().hex}.log"
+    fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    log = os.fdopen(fd, "w", encoding="utf-8")
+    try:
+        source = (
+            f"# Compose project: astro; service: ros; directory: {settings['remote_dir']}"
+            if container
+            else f"# Device: {device}; baud: {baud}"
+        )
+        label = "ROS container" if container else "serial"
+        log.write(
+            f"# Astro {label} log: {started.isoformat()}\n"
+            f"# Target: {settings['user']}@{settings['host']}\n"
+            f"{source}\n\n"
+        )
+        log.flush()
+    except OSError:
+        log.close()
+        raise
+    return name, log
+
+
+@app.get("/api/serial/logs")
+def serial_logs():
+    return list_monitor_logs(SERIAL_LOG_DIR)
+
+
+@app.get("/api/container/logs")
+def container_logs():
+    return list_monitor_logs(CONTAINER_LOG_DIR)
+
+
+def list_monitor_logs(directory):
+    try:
+        if not directory.exists():
+            return []
+        logs = []
+        for path in sorted(directory.iterdir(), reverse=True):
+            if (
+                SERIAL_LOG_RE.fullmatch(path.name)
+                and not path.is_symlink()
+                and path.is_file()
+            ):
+                logs.append({"name": path.name, "bytes": path.stat().st_size})
+                if len(logs) == 100:
+                    break
+        return logs
+    except OSError as exc:
+        raise HTTPException(500, f"Could not list saved logs: {exc}") from exc
+
+
+@app.get("/api/serial/logs/{name}")
+def serial_log_download(name: str):
+    return monitor_log_download(SERIAL_LOG_DIR, name)
+
+
+@app.get("/api/container/logs/{name}")
+def container_log_download(name: str):
+    return monitor_log_download(CONTAINER_LOG_DIR, name)
+
+
+def monitor_log_download(directory, name):
+    if not SERIAL_LOG_RE.fullmatch(name):
+        raise HTTPException(404, "Log not found")
+    path = directory / name
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise HTTPException(404, "Log not found")
+    except OSError as exc:
+        raise HTTPException(500, f"Could not read saved log: {exc}") from exc
+    return FileResponse(path, media_type="text/plain", filename=name)
+
+
+def monitor_event(session, kind, value):
     event = {"type": kind, "value": value}
     try:
         session["queue"].put_nowait(event)
@@ -488,36 +570,47 @@ def serial_event(session, kind, value):
         while not session["queue"].empty():
             session["queue"].get_nowait()
         session["queue"].put_nowait(
-            {"type": "error", "value": "Serial output exceeded the browser buffer"}
+            {"type": "error", "value": "Log output exceeded the browser buffer"}
         )
         if kind == "end":
             session["queue"].put_nowait(event)
         session["stop"].set()
 
 
-async def serial_heartbeat(process):
+async def monitor_heartbeat(process):
     while True:
         process.stdin.write(b".")
         await process.stdin.drain()
         await asyncio.sleep(1)
 
 
-async def run_serial_session(session, settings, device, baud):
-    global serial_session
+async def run_log_monitor(session, settings, device, baud):
+    global serial_session, container_session
+    container = session.get("container", False)
+    label = "ROS logs" if container else "Serial monitor"
     process = None
     heartbeat = None
     reader = None
     stopped = None
+    log = None
     try:
         try:
             await asyncio.wait_for(session["attached"].wait(), 5)
         except asyncio.TimeoutError:
-            serial_event(session, "error", "Serial stream was not attached")
+            monitor_event(session, "error", f"{label} stream was not attached")
             return
         if session["stop"].is_set():
             return
-        script = (ROOT / "serial_reader.py").read_text()
-        command = f"python3 -u -c {shlex.quote(script)} {shlex.quote(device)} {baud}"
+        name, log = create_monitor_log(settings, device, baud, container=container)
+        monitor_event(session, "log", name)
+        if container:
+            script = (ROOT / "container_log_reader.py").read_text()
+            command = f"python3 -u -c {shlex.quote(script)} {shlex.quote(settings['remote_dir'])}"
+        else:
+            script = (ROOT / "serial_reader.py").read_text()
+            command = (
+                f"python3 -u -c {shlex.quote(script)} {shlex.quote(device)} {baud}"
+            )
         process = await asyncio.create_subprocess_exec(
             "ssh",
             "-T",
@@ -535,7 +628,7 @@ async def run_serial_session(session, settings, device, baud):
             stdout=PIPE,
             stderr=STDOUT,
         )
-        heartbeat = asyncio.create_task(serial_heartbeat(process))
+        heartbeat = asyncio.create_task(monitor_heartbeat(process))
         stopped = asyncio.create_task(session["stop"].wait())
         while not session["stop"].is_set():
             reader = asyncio.create_task(process.stdout.readline())
@@ -550,7 +643,7 @@ async def run_serial_session(session, settings, device, baud):
             reader = None
             if not line:
                 if not session["stop"].is_set():
-                    serial_event(session, "error", "Serial connection closed")
+                    monitor_event(session, "error", f"{label} connection closed")
                 break
             try:
                 message = json.loads(line)
@@ -561,16 +654,19 @@ async def run_serial_session(session, settings, device, baud):
                 ):
                     raise ValueError("invalid serial response")
             except (ValueError, UnicodeDecodeError):
-                serial_event(session, "error", line.decode(errors="replace").strip())
+                monitor_event(session, "error", line.decode(errors="replace").strip())
                 break
             value = message["value"]
+            if message["type"] == "data":
+                log.write(value)
+                log.flush()
             if message["type"] == "status":
                 value = f"{settings['user']}@{settings['host']}: {value}"
-            serial_event(session, message["type"], value)
+            monitor_event(session, message["type"], value)
             if message["type"] == "error":
                 break
     except (OSError, ValueError) as exc:
-        serial_event(session, "error", str(exc))
+        monitor_event(session, "error", f"{label} failed: {exc}")
     finally:
         for task in (reader, stopped, heartbeat):
             if task is not None:
@@ -590,21 +686,35 @@ async def run_serial_session(session, settings, device, baud):
                 session["cleanup_error"] = (
                     "SSH did not close cleanly; remote cleanup may be delayed"
                 )
-                serial_event(session, "error", session["cleanup_error"])
+                monitor_event(session, "error", session["cleanup_error"])
             if session["stop"].is_set() and process.returncode not in (0, None):
                 if "cleanup_error" not in session:
                     session["cleanup_error"] = (
-                        f"Serial reader exited with code {process.returncode}; "
+                        f"{label} reader exited with code {process.returncode}; "
                         "remote cleanup could not be confirmed"
                     )
-                    serial_event(session, "error", session["cleanup_error"])
-        serial_event(session, "end", "Serial monitor stopped")
+                    monitor_event(session, "error", session["cleanup_error"])
+        if log is not None:
+            try:
+                log.close()
+            except OSError as exc:
+                monitor_event(session, "error", f"Could not close saved log: {exc}")
+        monitor_event(session, "end", f"{label} stopped")
         if serial_session is session:
             serial_session = None
+        if container_session is session:
+            container_session = None
 
 
 async def stop_serial_session():
-    session = serial_session
+    await stop_monitor_session(serial_session)
+
+
+async def stop_container_session():
+    await stop_monitor_session(container_session)
+
+
+async def stop_monitor_session(session):
     if session is not None:
         session["stop"].set()
         await session["task"]
@@ -614,7 +724,6 @@ async def stop_serial_session():
 
 @app.post("/api/serial/stream")
 async def serial_stream(body: dict):
-    global serial_session
     if serial_session is not None:
         raise HTTPException(409, "A serial monitor is already running")
     device, baud = body.get("device"), body.get("baud")
@@ -629,17 +738,35 @@ async def serial_stream(body: dict):
         raise HTTPException(400, "Unsupported serial baud rate")
     settings = load()
     validate_settings(settings)
+    return start_monitor_stream(settings, device, baud)
+
+
+@app.post("/api/container/stream")
+async def container_stream():
+    if container_session is not None:
+        raise HTTPException(409, "A ROS log monitor is already running")
+    settings = load()
+    validate_settings(settings)
+    return start_monitor_stream(settings, container=True)
+
+
+def start_monitor_stream(settings, device=None, baud=None, container=False):
+    global serial_session, container_session
     session = {
         "stop": asyncio.Event(),
         "attached": asyncio.Event(),
         "queue": asyncio.Queue(maxsize=256),
+        "container": container,
     }
-    serial_session = session
-    serial_event(
+    if container:
+        container_session = session
+    else:
+        serial_session = session
+    monitor_event(
         session, "status", f"Connecting to {settings['user']}@{settings['host']}..."
     )
     session["task"] = asyncio.create_task(
-        run_serial_session(session, settings, device, baud)
+        run_log_monitor(session, settings, device, baud)
     )
 
     async def events():
@@ -663,6 +790,12 @@ async def serial_stream(body: dict):
 @app.post("/api/serial/stop")
 async def serial_stop():
     await stop_serial_session()
+    return {"ok": True}
+
+
+@app.post("/api/container/stop")
+async def container_stop():
+    await stop_container_session()
     return {"ok": True}
 
 
@@ -1086,7 +1219,7 @@ def serial_script():
 async def exit_console(background_tasks: BackgroundTasks):
     if any(not job["done"] for job in jobs.values()):
         raise HTTPException(409, "Wait for or cancel the running job before exiting")
-    await stop_serial_session()
+    await asyncio.gather(stop_serial_session(), stop_container_session())
     background_tasks.add_task(os.kill, os.getpid(), signal.SIGINT)
     return {"ok": True}
 

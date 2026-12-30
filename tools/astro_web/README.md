@@ -15,7 +15,9 @@ default run command because it does not provide user authentication.
 - **ROS 2 inspection**: list nodes and typed topics, inspect topic metadata,
   measure publish rate, and echo one message.
 - **Serial monitor**: start and stop a read-only stream of the RAK's USB
-  serial output through the configured Pi.
+  serial output through the configured Pi, saved to timestamped local logs.
+- **ROS container logs**: independently start and stop a live container log
+  viewer, save sessions locally, and download saved logs.
 - **Deployment profile**: configure the robot host/IP, SSH user, robot model,
   RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, and
   RealSense D455.
@@ -226,11 +228,28 @@ initial device comes from the deployment profile and the baud defaults to
 Python 3 on the Pi and permission for the SSH user to open the serial device.
 Click **Start monitor**, then **Stop monitor** when finished. **Clear output**
 clears the browser display, which retains at most 200,000 characters and 5,000
-lines; output is not saved to a log file by this feature. Like Astromon, the
+lines. Like Astromon, the
 display colors lines containing `err` red, `dbg` cyan, and `inf` yellow, in
 that priority order. Drag the bottom of the output area to resize it. Scroll
 up to pause automatic following; scroll back to the bottom to resume. Older
 output is still discarded at the display limits while following is paused.
+
+Each session also writes a timestamped UTF-8 `.log` file under
+[`serial_logs/`](serial_logs/) on the computer running this console, not on the
+Pi. Files survive console restarts and are Git-ignored, with newly created
+directories restricted to the console user and files created with mode 0600.
+The header records the UTC start time, target, device and baud rate; the rest
+contains the received serial text, including any original ANSI color codes.
+Each received chunk is flushed before being displayed. Logging failures stop
+the monitor and appear as errors; logs may be partial after a failure.
+
+Use **Saved serial logs → Refresh saved logs** to download a previous session.
+The newest 100 files are listed; older files remain in the directory. Stop
+monitoring before downloading a complete session. **Clear output** does not
+erase the log. Logs are not rotated or automatically deleted: monitor disk
+space and remove unwanted files manually. They can contain sensitive data;
+review them before sharing. Browser display limits do not truncate the log.
+Only output received while this monitor is running is recorded.
 
 This is a read-only monitor, not Minicom: it neither starts or stops an
 existing Minicom process nor sends input to the board. Close Minicom and any
@@ -246,6 +265,30 @@ reader to stop after missed heartbeats, but cleanup after a crash or network
 failure is best effort and may be delayed. Confirm the port is free on the Pi
 before reconnecting or flashing. Serial output may contain sensitive data;
 avoid sharing it inadvertently.
+
+### Monitor ROS container logs
+
+Open **ROS Logs** and choose **Start logs**. The console follows the configured
+Pi's Compose project `astro`, service `ros`, using the deployment directory
+`~/astro-robot`. It includes the last 100 log lines and then follows new output
+with Docker timestamps. **Stop logs** stops only the viewer, never the container
+or ROS nodes. One ROS log viewer and one serial monitor can run independently.
+Closing the browser or exiting the console requests cleanup of both viewers.
+The SSH user needs permission to access Docker on the Pi.
+
+This displays the container's stdout and stderr, not ROS topic data or files
+under `~/.ros/log`. Nodes that log only to files will not appear here.
+ROS `[INFO]`, `[WARN]`, `[DEBUG]`, and `[ERROR]`/`[FATAL]` messages are colored
+green, yellow, cyan, and red. The output is resizable and pauses following
+when you scroll up, just like the serial monitor.
+
+Each viewing session is saved in [`ros_logs/`](ros_logs/) on the console
+computer with the same permissions and download workflow as serial logs.
+Use **Refresh saved logs** to download a previous session. Display limits and
+**Clear output** do not truncate saved files. Restarting the viewer includes
+the last 100 container lines again, so sessions can overlap. Logging failures
+stop the viewer and are reported on the page. Logs are retained until removed
+manually; monitor disk space and review sensitive output before sharing.
 
 ## API and security notes
 
