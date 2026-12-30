@@ -95,14 +95,57 @@ session that permits RViz to open in the Distrobox.
    its directory in place, is not listed as a complete map, and reserves the
    name; inspect and remove that specific incomplete directory before reuse.
 4. Stop mapping. For bench testing, lift the wheels, provide an independent
-   stop, select a saved map, acknowledge the warning, and start navigation.
-   Set the initial pose and goal in RViz. Stop the mode when finished; closing
-   navigation's RViz also shuts down that launch.
+   stop, select a saved map and inspect its preview, acknowledge the warning,
+   and start navigation.
+   In RViz promptly select **2D Pose Estimate**, then click and drag at the
+   robot's actual position and heading on the map. Wait for localization and
+   confirm the scan and robot pose align with the map before setting a goal.
+   Stop the mode when finished; closing navigation's RViz also shuts down that
+   launch.
+
+If RViz reports `Frame [map] does not exist`, AMCL may still be waiting for
+the initial pose even though the saved map is visible. The navigation lifecycle
+can time out while waiting for that transform. Stop and restart navigation,
+then set **2D Pose Estimate** promptly. If the error remains, check the mode
+output and the scan, odometry and TF chain before trying to navigate.
+
+On **Modes → Mode parameters**, edit and save settings before starting a mode.
+Starting a mode also saves the displayed values. Settings are remembered per
+robot model in `~/.local/share/astro/mode_parameters.json` and are read-only
+while a mode is starting, running or stopping. The displayed values are the
+launch settings captured at start, **not** live ROS parameter readings or
+measured robot speeds. The navigation controls cover linear/angular speed and
+acceleration limits, progress-checker distance/time and goal position/angle
+tolerances. Mapping controls set occupancy-grid resolution and publishing
+period; they do not tune Cartographer's scan matcher.
 
 The bench configuration uses provisional circular radii of 0.15 m (Burger) and
-0.25 m (Waffle), a velocity-smoother limit of 0.1 m/s and 0.3 rad/s, and
-acceleration limits of 0.2 m/s² and 0.5 rad/s². These are test settings, not
-validated operating limits; see [navigation geometry notes](../../ros2/src/astro_navigation/README.md).
+0.25 m (Waffle). Before any settings are saved, the speed limits default to the
+full keyboard-teleop maxima: 0.22 m/s and 2.84 rad/s for Burger, 0.26 m/s and
+1.82 rad/s for Waffle. The UI does not accept higher speed limits. The default
+acceleration limits are 0.2 m/s² and 0.5 rad/s²; these are not specified by
+teleop. The limits apply to the controller and velocity smoother, and the same
+angular speed and acceleration limits also apply to recovery spins. Docking
+linear speed is capped at the lower of 0.1 m/s and the chosen linear limit.
+The speed limits are ceilings, not speed requests. The default progress checker
+requires 0.5 m of displacement within 10 seconds: at a constant 0.04 m/s the
+robot covers at most 0.4 m in that time on a straight path, so this setting can
+cause progress failures even when the robot is moving. Account for turns and
+acceleration when tuning it.
+Combining independent linear and angular maxima may still request a wheel speed
+above the motor's calculated no-load speed. Tested manual speeds do not
+establish safe autonomous speeds, braking or obstacle clearance.
+These settings remain for wheels-lifted bench testing, not validated operating
+limits; see [navigation geometry notes](../../ros2/src/astro_navigation/README.md).
+
+Each mode session automatically saves workstation launch output and map-save
+output to a timestamped log in `~/.local/share/astro/mode_logs/`, including the
+start configuration. The directory is created with mode 0700 and log files with
+mode 0600. The on-screen console is limited to recent output, but the file is
+not truncated. Use **Saved mode logs → Refresh saved logs** to download a log;
+stop the mode first to get the complete session. An interrupted or failed write
+can leave a partial log, and logs can contain sensitive data. ROS container
+logs on the Pi are collected separately via **ROS Logs**.
 
 The mode captures the saved profile and Distrobox name at start; later profile
 changes do not redirect its stop or map-save operations. “Running” indicates

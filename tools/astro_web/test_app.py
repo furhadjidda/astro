@@ -19,8 +19,61 @@ import app
 from fastapi import BackgroundTasks, HTTPException
 
 
+class WorkstationUiTest(unittest.IsolatedAsyncioTestCase):
+    async def test_saved_map_preview_and_incomplete_map_rejection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            maps = Path(temp)
+            directory = maps / "lab"
+            directory.mkdir()
+            (directory / "lab.yaml").write_text("image: lab.pgm")
+            (directory / "lab.pgm").write_bytes(b"P5\n2 2\n255\n\x00\x7f\xfe\xff")
+            with patch.object(app.modes, "MAPS", maps):
+                with self.assertRaises(HTTPException) as incomplete:
+                    app.map_preview("lab")
+                self.assertEqual(incomplete.exception.status_code, 404)
+                (directory / ".complete").touch()
+                response = app.map_preview("lab")
+                self.assertEqual(response.media_type, "image/png")
+                with app.Image.open(io.BytesIO(response.body)) as image:
+                    self.assertEqual(list(image.getdata()), [0, 127, 254, 255])
+                with self.assertRaises(HTTPException):
+                    app.map_preview("../lab")
+                (directory / "lab.pgm").write_bytes(b"not an image")
+                with self.assertRaises(HTTPException) as invalid:
+                    app.map_preview("lab")
+                self.assertEqual(invalid.exception.status_code, 422)
+
+    async def test_mode_log_listing_and_download(self):
+        with tempfile.TemporaryDirectory() as temp:
+            data = Path(temp)
+            directory = data / "mode_logs"
+            directory.mkdir()
+            name = "20261230T010203123456Z_0123456789abcdef0123456789abcdef.log"
+            (directory / name).write_text("mode output")
+            (directory / "unrelated.txt").write_text("ignore")
+            with patch.object(app.modes, "DATA", data):
+                self.assertEqual(app.mode_logs(), [{"name": name, "bytes": 11}])
+                self.assertEqual(
+                    Path(app.mode_log_download(name).path), directory / name
+                )
+                with self.assertRaises(HTTPException):
+                    app.mode_log_download("../unrelated.txt")
+
+    async def test_parameters_are_bound_to_saved_model(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+            app.modes, "DATA", Path(temp)
+        ), patch.object(app, "load", return_value={"model": "burger"}):
+            result = await app.mode_parameters_get()
+            self.assertEqual(result["parameters"]["linear_speed"], 0.22)
+            with self.assertRaises(HTTPException) as mismatch:
+                await app.mode_parameters_put(
+                    {"model": "waffle", "parameters": result["parameters"]}
+                )
+            self.assertEqual(mismatch.exception.status_code, 409)
+
+
 class LocalSecurityTest(unittest.IsolatedAsyncioTestCase):
-    async def request(self, method, path, headers, client="127.0.0.1"):
+    async def request(self, method, path, headers, client="127.0.0.1", body=b""):
         scope = {
             "type": "http",
             "asgi": {"version": "3.0"},
@@ -42,7 +95,7 @@ class LocalSecurityTest(unittest.IsolatedAsyncioTestCase):
             nonlocal delivered
             if not delivered:
                 delivered = True
-                return {"type": "http.request", "body": b"", "more_body": False}
+                return {"type": "http.request", "body": body, "more_body": False}
             await asyncio.Event().wait()
 
         async def send(message):
@@ -93,6 +146,35 @@ class LocalSecurityTest(unittest.IsolatedAsyncioTestCase):
             await self.request("GET", "/api/version", host, client="192.0.2.1"),
             403,
         )
+
+    async def test_mode_parameters_http_route_enforces_active_mode_lock(self):
+        manager = app.modes.ModeManager()
+        settings = {"model": "burger"}
+        parameters = app.mode_parameters.defaults("burger")
+        body = json.dumps({"model": "burger", "parameters": parameters}).encode()
+        headers = {
+            "host": "127.0.0.1:8000",
+            "content-type": "application/json",
+            "x-astro-request": "1",
+        }
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+            app.modes, "DATA", Path(temp)
+        ), patch.object(app, "workstation_modes", manager), patch.object(
+            app, "load", return_value=settings
+        ):
+            manager.state = "running"
+            self.assertEqual(
+                await self.request("PUT", "/api/modes/parameters", headers, body=body),
+                409,
+            )
+            manager.state = "idle"
+            self.assertEqual(
+                await self.request("PUT", "/api/modes/parameters", headers, body=body),
+                200,
+            )
+            self.assertEqual(
+                await self.request("GET", "/api/modes/parameters", headers), 200
+            )
 
 
 class DiagnosticsDashboardTest(unittest.IsolatedAsyncioTestCase):

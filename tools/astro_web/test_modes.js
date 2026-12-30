@@ -8,19 +8,31 @@ const script = fs.readFileSync(path.join(__dirname, "static/modes.js"), "utf8");
 
 function setup() {
     const calls = [], elements = {};
+    const parameters = {
+        linear_speed: 0.22, angular_speed: 2.84, linear_accel: 0.2, angular_accel: 0.5,
+        progress_distance: 0.5, progress_time: 10, goal_distance: 0.25, goal_angle: 0.25,
+        map_resolution: 0.05, map_publish_period: 1,
+    };
     const element = id => elements[id] ||= {
         value: "", checked: false, textContent: "", children: [],
         scrollHeight: 0, scrollTop: 0, clientHeight: 0,
+        style: {},
         append(item) { this.children.push(item); },
         replaceChildren() { this.children = []; },
+        removeAttribute(name) { delete this[name]; },
     };
     const context = {
         $: element,
-        document: {createElement: () => ({textContent: "", value: ""})},
+        document: {createElement: () => ({
+            textContent: "", value: "", children: [], style: {},
+            append(item) { this.children.push(item); },
+        })},
         J: (method, body) => ({method, body}),
         api: async (url, options) => {
             calls.push([url, options]);
             if (url === "/api/maps") return {maps: ["lab"], directory: "/maps"};
+            if (url === "/api/modes/parameters") return {model: "burger", parameters};
+            if (url === "/api/modes/logs") return [{name: "test.log", bytes: 42}];
             if (url === "/api/modes") return {state: "idle", log: "<script>unsafe</script>"};
             return {};
         },
@@ -34,10 +46,13 @@ test("mapping selects the optional IMU and passes the chosen Distrobox", async (
     const {context, calls, element} = setup();
     element("modeImu").checked = true;
     element("modeBox").value = "jazzy";
+    await context.loadWorkstationParameters();
     await context.startWorkstationMode("map");
     const body = calls.find(([url]) => url === "/api/modes/start")[1].body;
     assert.equal(body.mode, "map_imu");
     assert.equal(body.distrobox, "jazzy");
+    assert.equal(body.parameter_model, "burger");
+    assert.equal(body.parameters.map_resolution, 0.05);
     assert.equal(element("modeLog").textContent, "<script>unsafe</script>");
 });
 
@@ -45,10 +60,52 @@ test("navigation passes the explicit map and bench confirmation", async () => {
     const {context, calls, element} = setup();
     element("modeMap").value = "lab";
     element("modeBench").checked = true;
+    await context.loadWorkstationParameters();
     await context.startWorkstationMode("navigate");
     const body = calls.find(([url]) => url === "/api/modes/start")[1].body;
     assert.equal(body.map, "lab");
     assert.equal(body.bench_ack, true);
+});
+
+test("active mode shows its snapshot and locks parameter editing", async () => {
+    const {context, element} = setup();
+    await context.loadWorkstationParameters();
+    context.renderWorkstationMode({
+        state: "running", mode: "navigate", log_name: "run.log",
+        snapshot: {model: "burger", namespace: "robot1", domain_id: 10,
+            parameters: {
+                linear_speed: 0.04, angular_speed: 0.5, linear_accel: 0.2, angular_accel: 0.5,
+                progress_distance: 0.1, progress_time: 20, goal_distance: 0.25, goal_angle: 0.25,
+                map_resolution: 0.05, map_publish_period: 1,
+            }},
+    });
+    assert.equal(element("param_linear_speed").value, 0.04);
+    assert.equal(element("modeParameters").disabled, true);
+    assert.equal(element("modeSaveParameters").disabled, true);
+});
+
+test("warns when requested progress exceeds the speed-time limit", async () => {
+    const {context, element} = setup();
+    await context.loadWorkstationParameters();
+    element("param_linear_speed").value = "0.04";
+    context.workstationProgressWarning();
+    assert.match(element("modeProgressWarning").textContent, /failure to make progress/);
+    element("param_progress_time").value = "20";
+    context.workstationProgressWarning();
+    assert.equal(element("modeProgressWarning").textContent, "");
+});
+
+test("selected map preview and saved log download use encoded paths", async () => {
+    const {context, element} = setup();
+    element("modeMap").value = "lab";
+    context.previewWorkstationMap();
+    assert.equal(element("modeMapPreview").src, "/api/maps/lab/preview");
+    context.workstationPreviewLoaded();
+    assert.equal(element("modeMapPreview").hidden, false);
+    await context.refreshWorkstationLogs();
+    const link = element("modeLogs").children[0].children[0];
+    assert.equal(link.href, "/api/modes/logs/test.log");
+    assert.equal(link.download, "test.log");
 });
 
 test("map names are inserted as text and no map is selected automatically", async () => {

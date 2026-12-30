@@ -1,10 +1,15 @@
 """Workstation mapping and navigation process management."""
 
 import asyncio
+import codecs
+import json
 import os
 import re
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
+import mode_parameters
 from fastapi import HTTPException
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,6 +104,8 @@ class ModeManager:
         self.log = ""
         self.warning = ""
         self.stopped_marker = False
+        self.log_file = None
+        self.log_name = None
 
     def status(self):
         return {
@@ -107,14 +114,52 @@ class ModeManager:
             "snapshot": self.snapshot,
             "log": self.log,
             "warning": self.warning,
+            "log_name": self.log_name,
         }
+
+    def append_output(self, text):
+        self.log = (self.log + text)[-100000:]
+        if self.log_file:
+            try:
+                self.log_file.write(text)
+                self.log_file.flush()
+            except OSError as exc:
+                self.warning = f"mode log could not be saved completely: {exc}"
+                self.log += f"\nWARNING: {self.warning}\n"
+                try:
+                    self.log_file.close()
+                except OSError as close_exc:
+                    self.log += f"WARNING: mode log close failed: {close_exc}\n"
+                self.log_file = None
+
+    def close_log(self):
+        if self.log_file:
+            try:
+                self.log_file.close()
+            except OSError as exc:
+                self.warning = f"mode log could not be closed: {exc}"
+                self.log += f"\nWARNING: {self.warning}\n"
+            self.log_file = None
+
+    async def save_parameters(self, model, values):
+        async with self.lock:
+            if self.process is not None or self.state in (
+                "starting",
+                "running",
+                "stopping",
+            ):
+                raise HTTPException(
+                    409, "stop the workstation mode before changing parameters"
+                )
+            return mode_parameters.save(DATA / "mode_parameters.json", model, values)
 
     async def watch(self, process):
         buffer = ""
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         try:
             while chunk := await process.stdout.read(4096):
-                text = chunk.decode(errors="replace")
-                self.log = (self.log + text)[-100000:]
+                text = decoder.decode(chunk)
+                self.append_output(text)
                 buffer += text
                 lines = buffer.split("\n")
                 buffer = lines.pop()[-4096:]
@@ -127,26 +172,33 @@ class ModeManager:
                     if line.strip() == "ASTRO_MODE_STOPPED":
                         self.stopped_marker = True
                     if line.startswith("WARNING:"):
-                        self.warning = line
+                        self.warning = (
+                            f"{self.warning}; {line}" if self.warning else line
+                        )
+            self.append_output(decoder.decode(b"", final=True))
         except (OSError, ValueError) as exc:
-            self.log += f"\nMode output failed: {exc}; requesting shutdown.\n"
+            self.append_output(f"\nMode output failed: {exc}; requesting shutdown.\n")
             self.state = "stopping"
             process.stdin.close()
             try:
                 await asyncio.wait_for(process.wait(), timeout=20)
             except asyncio.TimeoutError:
-                self.log += "Mode shutdown is still pending; inspect the robot.\n"
+                self.append_output(
+                    "Mode shutdown is still pending; inspect the robot.\n"
+                )
                 return
             self.state = "failed"
             self.process = None
+            self.close_log()
             return
         rc = await process.wait()
         if self.state == "stopping" and rc == 0 and self.stopped_marker:
             self.state = "idle"
         else:
             self.state = "failed"
-            self.log += f"\nMode process exited with status {rc}.\n"
+            self.append_output(f"\nMode process exited with status {rc}.\n")
         self.process = None
+        self.close_log()
 
     async def start(self, body, settings):
         async with self.lock:
@@ -168,6 +220,10 @@ class ModeManager:
                 raise HTTPException(400, "invalid robot namespace")
             if model not in ("burger", "waffle"):
                 raise HTTPException(400, "invalid robot model")
+            if "parameters" in body and body.get("parameter_model") != model:
+                raise HTTPException(
+                    409, "deployment model changed; reload mode parameters"
+                )
             if type(domain) is not int or not 0 <= domain <= 232:
                 raise HTTPException(
                     400, "ROS domain ID must be an integer from 0 to 232"
@@ -184,8 +240,40 @@ class ModeManager:
                 raise HTTPException(
                     400, "build the Jazzy workspace before starting a mode"
                 )
+            parameters = (
+                mode_parameters.save(
+                    DATA / "mode_parameters.json", model, body["parameters"]
+                )
+                if "parameters" in body
+                else mode_parameters.load(DATA / "mode_parameters.json", model)
+            )
+            snapshot = {
+                "namespace": namespace,
+                "model": model,
+                "domain_id": domain,
+                "distrobox": box,
+                "map": selected_map.parent.name if selected_map else None,
+                "parameters": parameters,
+            }
+            log_file = None
             try:
                 DATA.mkdir(parents=True, exist_ok=True)
+                log_dir = DATA / "mode_logs"
+                log_dir.mkdir(mode=0o700, exist_ok=True)
+                started = datetime.now(timezone.utc)
+                log_name = (
+                    f"{started.strftime('%Y%m%dT%H%M%S%fZ')}_{uuid.uuid4().hex}.log"
+                )
+                fd = os.open(
+                    log_dir / log_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+                )
+                log_file = os.fdopen(fd, "w", encoding="utf-8")
+                log_file.write(
+                    f"# Astro workstation mode: {mode}\n"
+                    f"# Started: {started.isoformat()}\n"
+                    f"# Configuration: {json.dumps(snapshot, sort_keys=True)}\n\n"
+                )
+                log_file.flush()
                 arguments = [
                     "python3",
                     "-u",
@@ -197,6 +285,7 @@ class ModeManager:
                 ]
                 if selected_map:
                     arguments.append(selected_map)
+                arguments.extend(["--parameters", json.dumps(parameters)])
                 process = await asyncio.create_subprocess_exec(
                     *distrobox_command(box, domain, *arguments),
                     cwd=ROOT,
@@ -205,21 +294,21 @@ class ModeManager:
                     stderr=asyncio.subprocess.STDOUT,
                     start_new_session=True,
                 )
-            except OSError as exc:
+            except (OSError, HTTPException) as exc:
+                if log_file:
+                    log_file.close()
+                if isinstance(exc, HTTPException):
+                    raise
                 raise HTTPException(
                     500, f"could not start workstation mode: {exc}"
                 ) from exc
             self.state = "starting"
             self.mode = mode
-            self.snapshot = {
-                "namespace": namespace,
-                "model": model,
-                "domain_id": domain,
-                "distrobox": box,
-                "map": selected_map.parent.name if selected_map else None,
-            }
+            self.snapshot = snapshot
             self.log = ""
             self.warning = ""
+            self.log_file = log_file
+            self.log_name = log_name
             self.stopped_marker = False
             self.process = process
             self.task = asyncio.create_task(self.watch(process))
@@ -318,12 +407,12 @@ class ModeManager:
                     503,
                     f"map save timed out; incomplete directory retained at {directory}",
                 ) from exc
-            text = output.decode(errors="replace")[-8000:]
-            self.log = (self.log + "\nMap save:\n" + text)[-100000:]
+            text = output.decode(errors="replace")
+            self.append_output("\nMap save:\n" + text)
             if process.returncode:
                 raise HTTPException(
                     500,
-                    f"map save failed; incomplete directory retained at {directory}: {text}",
+                    f"map save failed; incomplete directory retained at {directory}: {text[-8000:]}",
                 )
             try:
                 map_yaml(name, require_complete=False)

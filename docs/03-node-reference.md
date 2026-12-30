@@ -53,6 +53,11 @@ ros2 run tf2_tools view_frames
 | `astro_navigation2` | Nav2 navigation with a prepared map | [Package README](../ros2/src/astro_navigation/README.md) |
 | `astro_teleop_twist_joy` | Xbox/controller publishing of `cmd_vel` | [Package README](../ros2/src/astro_teleop_twist_joy/README.md) |
 
+In workstation navigation mode, use RViz **2D Pose Estimate** promptly after
+starting Nav2. AMCL needs the robot's approximate position and heading before
+it can publish the `map` transform. If navigation has already timed out, stop
+and restart the mode, then set the pose. See the [workstation workflow](../tools/astro_web/README.md#workstation-mapping-and-navigation).
+
 Example:
 
 ```bash

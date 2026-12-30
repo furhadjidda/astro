@@ -1,6 +1,7 @@
 """Astro robot control UI backend.  Run: uvicorn app:app --host 127.0.0.1 --port 8000"""
 
 import asyncio
+import io
 import ipaddress
 import json
 import os
@@ -15,9 +16,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+import mode_parameters
 import modes
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from PIL import Image, UnidentifiedImageError
 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parents[1]
@@ -1228,9 +1231,65 @@ async def mode_status():
     return workstation_modes.status()
 
 
+@app.get("/api/modes/parameters")
+async def mode_parameters_get():
+    model = load()["model"]
+    return {
+        "model": model,
+        "parameters": mode_parameters.load(modes.DATA / "mode_parameters.json", model),
+    }
+
+
+@app.put("/api/modes/parameters")
+async def mode_parameters_put(body: dict):
+    model = load()["model"]
+    if body.get("model") != model:
+        raise HTTPException(409, "deployment model changed; reload mode parameters")
+    return {
+        "model": model,
+        "parameters": await workstation_modes.save_parameters(
+            model, body.get("parameters")
+        ),
+    }
+
+
+@app.get("/api/modes/logs")
+def mode_logs():
+    return list_monitor_logs(modes.DATA / "mode_logs")
+
+
+@app.get("/api/modes/logs/{name}")
+def mode_log_download(name: str):
+    return monitor_log_download(modes.DATA / "mode_logs", name)
+
+
 @app.get("/api/maps")
 async def saved_maps():
     return {"maps": modes.list_maps(), "directory": str(modes.MAPS)}
+
+
+@app.get("/api/maps/{name}/preview")
+def map_preview(name: str):
+    yaml_file = modes.map_yaml(name)
+    image_path = yaml_file.with_suffix(".pgm")
+    try:
+        with Image.open(image_path) as image:
+            if image.width * image.height > 16_000_000:
+                raise HTTPException(413, "map image is too large to preview")
+            output = io.BytesIO()
+            image.convert("L").save(output, format="PNG")
+    except (
+        OSError,
+        ValueError,
+        UnidentifiedImageError,
+        Image.DecompressionBombError,
+    ) as exc:
+        raise HTTPException(422, f"cannot preview map image: {exc}") from exc
+    return Response(
+        output.getvalue(),
+        media_type="image/png",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @app.post("/api/modes/start")

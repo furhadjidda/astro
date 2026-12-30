@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 import fcntl
+import json
 import os
 import select
 import signal
@@ -97,7 +98,9 @@ def main():
     parser.add_argument("model", choices=("burger", "waffle"))
     parser.add_argument("lock")
     parser.add_argument("map", nargs="?")
+    parser.add_argument("--parameters")
     args = parser.parse_args()
+    parameters = json.loads(args.parameters) if args.parameters else {}
     if args.mode == "navigate":
         if not args.map:
             parser.error("navigate requires a map")
@@ -109,6 +112,18 @@ def main():
             f"robot_model:={args.model}",
             f"map:={args.map}",
         ]
+        for key in (
+            "linear_speed",
+            "angular_speed",
+            "linear_accel",
+            "angular_accel",
+            "progress_distance",
+            "progress_time",
+            "goal_distance",
+            "goal_angle",
+        ):
+            if key in parameters:
+                command.append(f"{key}:={parameters[key]}")
         stop_command = [
             "ros2",
             "topic",
@@ -135,6 +150,13 @@ def main():
             launch,
             f"robot_namespace:={args.namespace}",
         ]
+        if parameters:
+            command.extend(
+                [
+                    f"resolution:={parameters['map_resolution']}",
+                    f"publish_period_sec:={parameters['map_publish_period']}",
+                ]
+            )
         stop_command = None
     return supervise(command, Path(args.lock), stop_command)
 
