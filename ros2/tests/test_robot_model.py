@@ -414,6 +414,22 @@ class RobotModelTest(unittest.TestCase):
         self.assertEqual(local, global_radius)
         self.assertGreaterEqual(local, math.hypot(0.138 / 2 + 0.032, 0.178 / 2))
 
+    def test_waffle_costmaps_cover_urdf_base_collision_box(self):
+        params = yaml.safe_load((NAVIGATION / "param/waffle.yaml").read_text())
+        urdf = ET.parse(ROS2 / "src/robot_bringup/urdf/waffle.urdf.xacro")
+        collision = urdf.find("./link[@name='base_link']/collision")
+        origin = [float(value) for value in collision.find("origin").get("xyz").split()]
+        size = [
+            float(value) for value in collision.find("geometry/box").get("size").split()
+        ]
+        corner_radius = math.hypot(
+            abs(origin[0]) + size[0] / 2, abs(origin[1]) + size[1] / 2
+        )
+        for costmap in ("local_costmap", "global_costmap"):
+            with self.subTest(costmap=costmap):
+                radius = params[costmap][costmap]["ros__parameters"]["robot_radius"]
+                self.assertGreaterEqual(radius, corner_radius)
+
 
 class PiMicroRosTest(unittest.TestCase):
     """Check deployment configuration and scripts without deploying to a robot."""

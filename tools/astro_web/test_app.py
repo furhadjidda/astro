@@ -209,6 +209,17 @@ class DiagnosticsDashboardTest(unittest.IsolatedAsyncioTestCase):
             await tasks()
             kill.assert_called_once_with(app.os.getpid(), app.signal.SIGINT)
 
+    async def test_exit_keeps_console_open_if_mode_shutdown_warns(self):
+        tasks = BackgroundTasks()
+        warning = HTTPException(503, "zero-velocity request failed")
+        with patch.dict(app.jobs, {}, clear=True), patch.object(
+            app.workstation_modes, "stop", new=AsyncMock(side_effect=warning)
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                await app.exit_console(tasks)
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertEqual(len(tasks.tasks), 0)
+
 
 class HardwareImageTest(unittest.TestCase):
     def test_only_requested_hardware_images_are_served(self):

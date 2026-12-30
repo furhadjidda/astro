@@ -47,6 +47,11 @@ Both launches open RViz and publish an occupancy grid. They do not start robot
 bringup, save maps, or run Nav2. The optional `astro_slam/config/ekf.yaml` is a
 reference only and is not launched by `astro_slam`.
 
+The workstation web console can manage these launches, save an occupancy map,
+and start saved-map Nav2 for wheels-lifted bench testing. See the
+[workstation modes workflow](../tools/astro_web/README.md#workstation-mapping-and-navigation)
+for prerequisites, map storage, and safety limitations.
+
 ## Tune or override
 
 Both launches support:

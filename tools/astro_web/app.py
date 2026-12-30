@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+import modes
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
@@ -58,11 +59,13 @@ HOST_RE, USER_RE, TOPIC_RE, NAMESPACE_RE = (
     )
 )
 FIRMWARE_DEVICES = {"/dev/rak_19007_esp32s3", "/dev/rak_19001_esp32s3"}
+workstation_modes = modes.ModeManager()
 
 
 @asynccontextmanager
 async def lifespan(_app):
     yield
+    await workstation_modes.stop()
     await asyncio.gather(stop_serial_session(), stop_container_session())
 
 
@@ -1215,10 +1218,41 @@ def serial_script():
     return FileResponse(ROOT / "static/serial.js", media_type="text/javascript")
 
 
+@app.get("/modes.js")
+def modes_script():
+    return FileResponse(ROOT / "static/modes.js", media_type="text/javascript")
+
+
+@app.get("/api/modes")
+async def mode_status():
+    return workstation_modes.status()
+
+
+@app.get("/api/maps")
+async def saved_maps():
+    return {"maps": modes.list_maps(), "directory": str(modes.MAPS)}
+
+
+@app.post("/api/modes/start")
+async def start_mode(body: dict):
+    return await workstation_modes.start(body, load())
+
+
+@app.post("/api/modes/stop")
+async def stop_mode():
+    return await workstation_modes.stop()
+
+
+@app.post("/api/maps")
+async def save_map(body: dict):
+    return await workstation_modes.save_map(body.get("name"))
+
+
 @app.post("/api/exit")
 async def exit_console(background_tasks: BackgroundTasks):
     if any(not job["done"] for job in jobs.values()):
         raise HTTPException(409, "Wait for or cancel the running job before exiting")
+    await workstation_modes.stop()
     await asyncio.gather(stop_serial_session(), stop_container_session())
     background_tasks.add_task(os.kill, os.getpid(), signal.SIGINT)
     return {"ok": True}

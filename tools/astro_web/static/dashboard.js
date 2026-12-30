@@ -193,7 +193,7 @@ function stopDiagnostics() {
 }
 
 async function exitConsole() {
-    if (!confirm("Stop the local web console? This will disconnect all console users but will not stop the robot.")) return;
+    if (!confirm("Stop the local web console and its workstation mode? This disconnects all console users but does not stop Pi bringup.")) return;
     try {
         await api("/api/exit", {method: "POST"});
         stopDiagnostics();

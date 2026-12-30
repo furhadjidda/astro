@@ -18,6 +18,8 @@ default run command because it does not provide user authentication.
   serial output through the configured Pi, saved to timestamped local logs.
 - **ROS container logs**: independently start and stop a live container log
   viewer, save sessions locally, and download saved logs.
+- **Workstation modes**: run laser mapping or saved-map Nav2 navigation in a
+  Jazzy Distrobox, save named maps, and inspect mode output.
 - **Deployment profile**: configure the robot host/IP, SSH user, robot model,
   RAK firmware device, lidar, transport, ports, ROS domain, OAK-D mode, and
   RealSense D455.
@@ -44,9 +46,9 @@ python3 -m uvicorn app:app --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000>.
 
-**Exit** stops the local console server after confirmation and disconnects all
-console users; it does not stop the robot. Wait for or cancel a running job
-first. Start the console again with the command above.
+**Exit** stops any console-owned workstation mode and the local console server
+after confirmation. It does not stop Pi bringup. Wait for or cancel a running
+job first. Start the console again with the command above.
 
 The host needs:
 
@@ -56,6 +58,71 @@ The host needs:
   required.
 
 ## Operator workflow
+
+### Workstation mapping and navigation
+
+**Navigation is currently for wheels-lifted bench testing only.** Its
+footprints, speeds, acceleration and braking are provisional and have not been
+validated on the assembled robot. Measure all attachments and calibrate the
+robot before floor operation. Keep an independent hardware stop available. The
+console, Nav2 collision monitor and motor watchdog are not emergency stops.
+
+Start the console on the workstation, not the Pi. You can run it on the host
+or inside the selected Jazzy Distrobox (the UI defaults to `jazzy`). When the
+console is already inside a Distrobox, select that same box in the UI; to use
+a different box, start the console on the host. The workstation needs ROS
+Jazzy, Cartographer, Nav2, RViz, Cyclone DDS and this checkout's built
+`ros2/install/setup.bash`; a host-run console also needs `distrobox`.
+Build `astro_cartographer` and `astro_slam` in the box after changing those
+packages. Entering the box from the checkout root must expose the same checkout,
+and the workstation's `~/.local/share/astro` must be visible at the same
+absolute path inside it. Maps use the host home directory even when the console
+is started inside a Distrobox. Launch the console from a graphical desktop
+session that permits RViz to open in the Distrobox.
+
+1. Start the Pi's normal robot bringup. On **Deploy**, save the correct robot
+   model, namespace and ROS domain. Stop any separately started Cartographer or
+   Nav2 stack in that domain first.
+2. On **Modes**, enter the Distrobox name and select **Start mapping**.
+   Cartographer uses scan and odometry; the IMU checkbox instead selects
+   `astro_slam` with its Madgwick filter. Drive using a separate teleoperation
+   tool and inspect RViz. The console does not drive the robot while mapping.
+3. While mapping is running, enter a unique map name containing only letters,
+   digits, `_` or `-`, then select **Save map**. YAML and PGM files are stored
+   in `~/.local/share/astro/maps/<name>/`. The save captures an occupancy grid,
+   not a Cartographer `.pbstream`; it cannot resume a Cartographer session.
+   Existing names are never overwritten. An interrupted or failed save leaves
+   its directory in place, is not listed as a complete map, and reserves the
+   name; inspect and remove that specific incomplete directory before reuse.
+4. Stop mapping. For bench testing, lift the wheels, provide an independent
+   stop, select a saved map, acknowledge the warning, and start navigation.
+   Set the initial pose and goal in RViz. Stop the mode when finished; closing
+   navigation's RViz also shuts down that launch.
+
+The bench configuration uses provisional circular radii of 0.15 m (Burger) and
+0.25 m (Waffle), a velocity-smoother limit of 0.1 m/s and 0.3 rad/s, and
+acceleration limits of 0.2 m/s² and 0.5 rad/s². These are test settings, not
+validated operating limits; see [navigation geometry notes](../../ros2/src/astro_navigation/README.md).
+
+The mode captures the saved profile and Distrobox name at start; later profile
+changes do not redirect its stop or map-save operations. “Running” indicates
+that the launch process started, **not** that all ROS nodes are healthy or
+ready. Watch the output and verify the ROS graph, TF, localization and map.
+The console prevents multiple console-owned workstation modes using a lock;
+it cannot prevent a separately launched stack. Nav2 uses root-level ROS node
+names, `/map`, and goal interfaces, but the selected robot's namespaced scan,
+odometry, TF frame IDs and `cmd_vel`. Do not run another Nav2 stack, another
+root `/map` publisher or competing map-to-odom broadcaster in the same domain.
+
+On mode stop, the container-side supervisor stops its ROS process group; for
+navigation it also attempts to publish a zero `Twist` to the captured robot
+namespace. A warning is shown if this request fails; Exit remains open on the
+first warning so the operator can check the robot. It does not confirm motor
+stoppage, and Pi drivers stay running. The supervisor also observes console
+process loss through its input pipe and requests shutdown; this was tested with
+a harmless child process. Container failure, forced termination, communication
+loss, power loss or a failed motor write can defeat software shutdown. Verify
+the robot is stopped independently. See the [driver safety notes](../../ros2/src/astro_dynamixel_odomtery/README.md#command-loss-and-encoder-failures).
 
 ### 1. Configure the target
 
