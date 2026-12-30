@@ -47,6 +47,7 @@ def generate_launch_description():
             "cam_yaw": cam_yaw,
             "params_file": params_file,
             "use_rviz": "False",
+            "rsp_use_composition": "false",
             "rs_compat": rs_compat,
             "pointcloud.enable": "false",
         }.items(),

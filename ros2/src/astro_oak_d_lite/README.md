@@ -44,6 +44,8 @@ camera names; use a node-specific selector if customizing a multi-camera setup.
 The standalone parent defaults to `oak_parent_frame`; connect it to your robot
 TF tree or pass `parent_frame:=base_link`. Device calibration supplies the
 camera model and internal transforms automatically, including for OAK-D Lite.
+The camera state publisher runs as a separate process so the mount transform is
+published even when the camera is launched inside a robot namespace.
 
 Install the ROS distribution's `depthai-ros-v3` package before launching
 (`ros-jazzy-depthai-ros-v3` on Jazzy). It is already included in the project's
