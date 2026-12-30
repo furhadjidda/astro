@@ -52,7 +52,7 @@ ROS and checking firmware health.
 flowchart LR
     MCU[micro-ROS firmware]
     SENSOR[astro_sensor]
-    TF[odom to base_link TF]
+    TF[odom to base_footprint TF]
     DYN[astro_dynamixel_odometry]
     LIDAR[sllidar_node]
     RS[realsense2_camera]
@@ -73,8 +73,8 @@ flowchart LR
 ```mermaid
 flowchart TD
     MAP[map] --> ODOM[odom]
-    ODOM --> BASE[base_link]
-    BASE --> FOOT[base_footprint]
+    ODOM --> FOOT[base_footprint]
+    FOOT --> BASE[base_link]
     BASE --> IMU[imu_link]
     BASE --> LASER[laser]
     BASE --> CAM[camera_link]

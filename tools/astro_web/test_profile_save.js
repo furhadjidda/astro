@@ -6,13 +6,13 @@ const vm = require("node:vm");
 
 const html = fs.readFileSync(path.join(__dirname, "static/index.html"), "utf8");
 const save = html.slice(html.indexOf("async function saveS()"), html.indexOf("\nasync function run(a)"));
-const run = html.slice(html.indexOf("async function run(a)"), html.indexOf("const cancel="));
+const run = html.slice(html.indexOf("async function run(a)"), html.indexOf("async function cancel()"));
 const fields = html.slice(html.indexOf("const GROUPS="), html.indexOf("\nfunction buildForm()"));
 const namespaceSync = html.slice(html.indexOf("const MODEL_NAMESPACES="), html.indexOf("const MODEL_IMAGES="));
 const read = html.slice(html.indexOf("const readS="), html.indexOf(";async function saveS()"));
 const build = html.slice(html.indexOf("function buildForm()"), html.indexOf("const readS="));
 const namedProfiles = html.slice(html.indexOf("let profiles=[];"), html.indexOf("\nlet versionEpoch="));
-const firmwareUI = html.slice(html.indexOf("let conf=null,confSource=null;"), html.indexOf("api('/api/settings').then"));
+const firmwareUI = html.slice(html.indexOf("let conf=null;"), html.indexOf("async function refreshConsoleVersion()"));
 
 function setup(failSave) {
     const calls = [];
@@ -32,6 +32,8 @@ function setup(failSave) {
         follow: id => calls.push(["follow", id]),
         clearVersions: () => {},
         refreshVersions: () => {},
+        diagnosticTargetKey: settings => JSON.stringify([settings.user, settings.host, settings.remote_dir]),
+        startDiagnostics: () => calls.push(["startDiagnostics"]),
     };
     vm.runInNewContext(`let S={},job=null; ${save} ${run} globalThis.start=run;`, context);
     return {start: context.start, calls, elements};
@@ -53,13 +55,30 @@ test("a successful profile save starts the requested flash", async () => {
     assert.equal(calls[2][1], "job1");
 });
 
-test("the Foxglove checkbox is included in the saved profile", () => {
+test("saving a changed target restarts diagnostics", async () => {
+    const calls = [];
+    const elements = {};
+    const context = {
+        $: id => elements[id] ||= {},
+        readS: () => ({user: "astro", host: "new.local", remote_dir: "astro"}),
+        J: (method, body) => ({method, body}),
+        api: async (_url, options) => options.body,
+        diagnosticTargetKey: settings => JSON.stringify([settings.user, settings.host, settings.remote_dir]),
+        startDiagnostics: () => calls.push("restart"),
+        clearVersions() {}, refreshVersions() {},
+    };
+    vm.runInNewContext(`let S={user:'astro',host:'old.local',remote_dir:'astro'}; ${save} globalThis.save=saveS;`, context);
+    assert.equal(await context.save(), true);
+    assert.deepEqual(calls, ["restart"]);
+});
+
+test("legacy visualization controls are not included in the deployment form", () => {
     const elements = {};
     const context = {$: id => elements[id] ||= {value: "", checked: false}};
     vm.runInNewContext(`${fields} ${read}; globalThis.readProfile=readS;`, context);
-    assert.equal(context.readProfile().foxglove, false);
-    elements.s_foxglove.checked = true;
-    assert.equal(context.readProfile().foxglove, true);
+    assert.equal(context.readProfile().foxglove, undefined);
+    assert.equal(context.readProfile().video_port, undefined);
+    assert.doesNotMatch(html, /section id="video"|api\/video\//);
 });
 
 test("the RealSense checkbox is included in the saved profile", () => {
@@ -86,10 +105,11 @@ test("deployment fields are grouped without losing profile values", () => {
     const keys = context.groups.flatMap(group => group.fields.map(field => field[0]));
     assert.equal(new Set(keys).size, keys.length);
     assert.deepEqual([...keys].sort(), [
-        "domain_id", "extra_make", "firmware_device", "flash", "foxglove", "fw_dir",
-        "host", "lidar", "model", "namespace", "oak", "oak_mode", "remote_dir",
-        "realsense", "repo", "transport", "udp_port", "user", "video_port",
+        "domain_id", "firmware_device", "flash",
+        "host", "lidar", "model", "namespace", "oak", "oak_mode",
+        "realsense", "transport", "udp_port", "user",
     ].sort());
+    assert.doesNotMatch(html, /Paths and build/);
     const byTitle = Object.fromEntries(context.groups.map(group => [group.title, group.fields.map(field => field[0])]));
     assert.deepEqual([...byTitle["OAK-D camera"]], ["oak", "oak_mode"]);
     assert.deepEqual([...byTitle["RealSense camera"]], ["realsense"]);
@@ -123,8 +143,11 @@ test("named profiles display model and namespace and load the selected robot", a
         J: (method, body) => ({method, body}),
         confirm: () => true,
         buildForm: () => calls.push(["buildForm"]),
+        showIgnoredOptions: () => {},
         clearVersions: () => {},
         refreshVersions: () => {},
+        diagnosticTargetKey: settings => JSON.stringify([settings.user, settings.host, settings.remote_dir]),
+        startDiagnostics: () => calls.push(["startDiagnostics"]),
     };
     vm.runInNewContext(`let S={},conf=null,confSource=null; ${namedProfiles}; globalThis.refresh=refreshProfiles; globalThis.load=loadNamedProfile; globalThis.current=()=>S;`, context);
     await context.refresh("2");
@@ -134,7 +157,8 @@ test("named profiles display model and namespace and load the selected robot", a
     assert.equal(calls[1][0], "/api/profiles/2/load");
     assert.equal(context.current().host, "waffle.local");
     assert.equal(elements.profileName.value, "Lab");
-    assert.equal(calls[2][0], "buildForm");
+    assert.equal(calls[2][0], "startDiagnostics");
+    assert.equal(calls[3][0], "buildForm");
 });
 
 test("a failed profile load leaves the current form unchanged", async () => {
@@ -154,8 +178,31 @@ test("a failed profile load leaves the current form unchanged", async () => {
     assert.equal(elements.profileMessage.textContent, "load failed");
 });
 
+test("legacy profiles warn before restoring firmware to this checkout", async () => {
+    let message = "";
+    const elements = {savedProfiles: {value: "1"}, profileMessage: {}};
+    const context = {
+        $: id => elements[id],
+        confirm: text => { message = text; return false; },
+        api: async () => { throw Error("load must not start"); },
+    };
+    vm.runInNewContext(`let S={}; ${namedProfiles}; profiles=[{id:'1',settings:{_ignored_options:['fw_dir','remote_dir']}}]; globalThis.load=loadNamedProfile;`, context);
+    await context.load();
+    assert.match(message, /fw_dir, remote_dir/);
+    assert.match(message, /restored to this checkout/);
+});
+
+test("active legacy settings show the defaults warning", () => {
+    const warning = {hidden: true, textContent: ""};
+    const code = html.slice(html.indexOf("function showIgnoredOptions()"), html.indexOf("\nlet profiles=[];"));
+    const context = {$: () => warning};
+    vm.runInNewContext(`let S={_ignored_options:['repo','extra_make']}; ${code}; showIgnoredOptions();`, context);
+    assert.equal(warning.hidden, false);
+    assert.match(warning.textContent, /repo, extra_make/);
+});
+
 test("building a loaded profile preserves its custom namespace", () => {
-    const elements = {form: {innerHTML: "", append() {}}};
+    const elements = {form: {innerHTML: "", append() {}}, firmwareTemplate: {content: {cloneNode: () => ({})}}, legacyWarning: {}};
     const context = {
         $: id => elements[id],
         showHardwareImage: () => {},
@@ -166,6 +213,7 @@ test("building a loaded profile preserves its custom namespace", () => {
                 }
             },
             querySelector: () => ({append() {}}),
+            append() {},
         })},
     };
     vm.runInNewContext(`let S={model:'burger',namespace:'robot1'}; ${fields} ${build}; globalThis.build=buildForm;`, context);
@@ -192,7 +240,7 @@ test("saving a duplicate profile requires confirmation before overwriting", asyn
         firmwareForProfile: async () => [{key: "CONFIG_EXAMPLE", value: "edited"}],
         confirm: () => confirmed,
     };
-    vm.runInNewContext(`${namedProfiles}; profiles=[{id:'1',name:'Lab',settings:{model:'burger',namespace:'robot1'}}]; globalThis.save=saveNamedProfile;`, context);
+    vm.runInNewContext(`let S={}; ${namedProfiles}; profiles=[{id:'1',name:'Lab',settings:{model:'burger',namespace:'robot1'}}]; globalThis.save=saveNamedProfile;`, context);
     await context.save();
     assert.equal(calls.length, 0);
     confirmed = true;
@@ -205,7 +253,6 @@ test("saving a duplicate profile requires confirmation before overwriting", asyn
 });
 
 test("profile saving uses unsaved firmware edits and does not lose them on tab return", async () => {
-    const settings = {repo: ".", fw_dir: "firmware"};
     const elements = {c0: {value: "edited"}};
     let requests = 0;
     const context = {
@@ -213,23 +260,66 @@ test("profile saving uses unsaved firmware edits and does not lose them on tab r
         api: async () => { requests++; throw Error("unexpected request"); },
         J: (method, body) => ({method, body}),
     };
-    vm.runInNewContext(`let S={repo:'.',fw_dir:'firmware'}; ${firmwareUI}; conf={items:[{key:'CONFIG_EXAMPLE',value:'original'}]}; confSource=firmwareSource(S); globalThis.snapshot=firmwareForProfile; globalThis.open=loadConf;`, context);
+    vm.runInNewContext(`${firmwareUI}; conf={items:[{key:'CONFIG_EXAMPLE',value:'original'}]}; globalThis.snapshot=firmwareForProfile; globalThis.open=loadConf;`, context);
     await context.open();
-    assert.equal((await context.snapshot(settings))[0].value, "edited");
+    assert.equal((await context.snapshot())[0].value, "edited");
     assert.equal(requests, 0);
-    await assert.rejects(context.snapshot({repo: ".", fw_dir: "other"}), /unsaved firmware edits/);
 });
 
-test("profile saving reads firmware from its selected path if the tab was not opened", async () => {
-    const settings = {repo: ".", fw_dir: "other"};
+test("profile saving reads checkout firmware if the editor was not opened", async () => {
     const context = {
-        api: async (url, options) => {
-            assert.equal(url, "/api/localconf/read");
-            assert.equal(options.body.settings.fw_dir, "other");
+        api: async url => {
+            assert.equal(url, "/api/localconf");
             return {items: [{key: "CONFIG_EXAMPLE", value: "saved"}]};
         },
-        J: (method, body) => ({method, body}),
     };
     vm.runInNewContext(`${firmwareUI}; globalThis.snapshot=firmwareForProfile;`, context);
-    assert.equal((await context.snapshot(settings))[0].value, "saved");
+    assert.equal((await context.snapshot())[0].value, "saved");
+});
+
+test("firmware editor reads and writes the checkout configuration", async () => {
+    const elements = {cp: {}, cf: {}, cm: {}, c0: {value: "edited"}};
+    const calls = [];
+    const context = {
+        $: id => elements[id],
+        J: (method, body) => ({method, body}),
+        api: async (url, options) => {
+            calls.push([url, options]);
+            return options ? {gitignored: true} : {path: "checkout/local.conf", exists: false, items: [{key: "CONFIG_EXAMPLE", value: "saved"}]};
+        },
+    };
+    vm.runInNewContext(`${firmwareUI}; globalThis.open=loadConf; globalThis.write=saveConf;`, context);
+    await context.open();
+    assert.equal(calls[0][0], "/api/localconf");
+    await context.write();
+    assert.equal(calls[1][1].body.items[0].value, "edited");
+    assert.match(elements.cm.textContent, /local.conf written/);
+});
+
+test("deployment timer renders streamed elapsed time and freezes on completion", () => {
+    const code = html.slice(html.indexOf("function formatElapsed"), html.indexOf("\nlet profiles=[];"));
+    const elements = {log: {}, ph: {}, pc: {}, elapsed: {}, bar: {
+        classList: {toggle() {}, remove() {}}, firstElementChild: {style: {}},
+    }};
+    let source;
+    const context = {
+        $: id => elements[id],
+        EventSource: class {
+            constructor() { source = this; }
+            addEventListener(_name, listener) { this.state = listener; }
+            close() { this.closed = true; }
+        },
+        clearVersions() {}, refreshVersions() {},
+    };
+    vm.runInNewContext(`let job='job1'; ${code}; globalThis.follow=follow; globalThis.format=formatElapsed;`, context);
+    assert.equal(context.format(3666), "1:01:06");
+    context.follow("job1");
+    source.state({data: JSON.stringify({phase: "Building", pct: 10, done: false, elapsed: 61})});
+    assert.equal(elements.elapsed.textContent, "Elapsed: 01:01");
+    source.onerror();
+    assert.match(elements.ph.textContent, /interrupted/);
+    source.state({data: JSON.stringify({phase: "Done", pct: 100, done: true, rc: 0, elapsed: 62})});
+    assert.equal(elements.elapsed.textContent, "Elapsed: 01:02");
+    assert.equal(elements.ph.textContent, "Completed");
+    assert.equal(source.closed, true);
 });

@@ -29,7 +29,7 @@ RS   --> RS      : /camera/depth\n/camera/color\n/camera/imu
 DAI  --> DAI     : /oak/rgb\n/oak/stereo/depth\n/oak/points
 
 AS   --> TF_BC   : /odom
-TF_BC --> TF_BC  : TF: odom → base_link
+TF_BC --> TF_BC  : TF: odom → base_footprint
 
 TELEOP --> DYN   : /cmd_vel
 DYN  --> DYN     : /odom (encoder-based)

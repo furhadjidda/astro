@@ -52,8 +52,10 @@ ros2 launch robot_bringup robot_base.launch.py \
     oak_cam_pos_x:=0.10 oak_cam_pos_z:=0.20
 ```
 
-Replace the example mount coordinates with your measured camera pose.
-Bringup attaches the camera's calibration-based TF tree to `base_link`.
+Replace the example mount coordinates with your measured camera pose; the
+defaults are zero and do not describe the physical mount. Bringup attaches the
+camera's calibration-based TF tree to the namespaced `base_link` using the
+DepthAI camera state publisher.
 This launches the camera only; start and configure your SLAM or robot-control
 application separately. OAK and RealSense enable flags are independent, so both
 can be enabled if needed.
@@ -88,7 +90,7 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 | `oak_camera_mode` | `rgb` | `rgb` for color only; `rgbd` for color, depth, and point cloud |
 | `oak_params_file` | Mode-specific camera YAML | Override camera profile |
 | `oak_name` | `oak` | Camera node name and TF prefix |
-| `oak_parent_frame` | `base_link` | Parent frame for camera TF |
+| `oak_parent_frame` | `<robot_namespace>/base_link` | Parent frame for camera TF |
 | `oak_cam_pos_x/y/z` | `0.0` | Measured mounting translation in metres |
 | `oak_cam_roll/pitch/yaw` | `0.0` | Measured mounting rotation in radians |
 | `enable_dynamixel` | `true` | Start Dynamixel servo driver with odometry |
@@ -103,7 +105,7 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 ## Nodes Launched
 
 - `micro_ros_agent` — Bridge between micro-ROS (Pico/Zephyr) and ROS 2
-- `astro_odometry_tf_broadcaster` — Publishes `odom → base_link` TF from odometry
+- `astro_odometry_tf_broadcaster` — Publishes `odom → base_footprint` TF from odometry (only when `enable_dynamixel:=false`; otherwise the Dynamixel node publishes it)
 - `astro_dynamixel_odometry` — Dynamixel servo driver (when enabled)
 - `sllidar_node` — RPLidar driver (when enabled)
 - `robot_state_publisher` + `joint_state_publisher` — URDF-based TF tree
@@ -113,4 +115,4 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 - `ros_time_publisher` — 1 kHz clock for micro-ROS sync
 - `astro_sensor` — Sensor timestamp synchronization
 - `astro_diagnostics` — Standard host, sensor and source-health diagnostics
-- Static TF publishers: `base_link → base_footprint`, `imu_link`, `laser`, `camera_link`
+- Static TF publishers from `base_link` to `imu_link`, `laser`, `camera_link` (the URDF provides `base_footprint → base_link`)

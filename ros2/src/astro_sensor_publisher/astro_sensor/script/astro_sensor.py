@@ -1,3 +1,4 @@
+from copy import deepcopy
 from signal import SIGINT, signal
 
 import rclpy
@@ -58,7 +59,7 @@ class SensorSynchronization(Node):
         odom_out = Odometry()
         odom_out.header.stamp = now
         odom_out.header.frame_id = f"{self.frame_prefix}odom"
-        odom_out.child_frame_id = f"{self.frame_prefix}base_link"
+        odom_out.child_frame_id = f"{self.frame_prefix}base_footprint"
         odom_out.pose = msg.pose
         odom_out.twist = msg.twist
         self.synchronized_odom_publisher.publish(odom_out)
@@ -66,7 +67,7 @@ class SensorSynchronization(Node):
     def gnss_callback(self, msg: NavSatFix):
         now = self.get_clock().now().to_msg()
 
-        gnss_out = NavSatFix()
+        gnss_out = deepcopy(msg)
         gnss_out.header.stamp = now
         self.gnss_publisher.publish(gnss_out)
 

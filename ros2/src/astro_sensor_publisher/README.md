@@ -18,15 +18,15 @@ Sensor synchronization node that re-stamps raw micro-ROS messages with the curre
 |-------|------|-------------|
 | `/imu/data_raw` | `sensor_msgs/Imu` | Time-synced raw IMU |
 | `/imu` | `sensor_msgs/Imu` | EMA-smoothed IMU (α=0.1) |
-| `/gnss` | `sensor_msgs/NavSatFix` | Time-synced GNSS fix |
+| `/gnss` | `sensor_msgs/NavSatFix` | Re-stamped GNSS fix; other fields, including frame ID, are preserved |
 | `/odom` | `nav_msgs/Odometry` | Time-synced odometry |
 
 ## Node: `astro_diagnostics`
 
 `robot_base.launch.py` starts this node by default. It publishes standard
 `diagnostic_msgs/DiagnosticArray` messages on the global `/diagnostics` topic.
-The sensor checks subscribe to the **raw** topics, not the synchronized
-`/gnss` output, whose existing callback does not copy the received fix fields.
+The sensor checks subscribe to the **raw** topics, not the re-stamped
+`/gnss` output.
 
 The node reports Pi CPU usage and thermal-zone temperature, RAM and swap, and
 filesystem usage; raw IMU and GNSS rates, freshness and data validity; and

@@ -135,6 +135,9 @@ __pycache__/
 # ==============================================================================
 tools/scp_transfer_settings.json
 tools/astro_web/profiles.json
+tools/astro_web/serial_logs/
+tools/astro_web/ros_logs/
 local.conf
+local.conf.bak
 
 **/agents/**

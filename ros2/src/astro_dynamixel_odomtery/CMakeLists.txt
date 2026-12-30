@@ -73,6 +73,11 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_pytest_test(wheel_parameters test/test_wheel_parameters.py)
   ament_add_gtest(motor_telemetry test/test_motor_telemetry.cpp)
+  ament_add_gtest(driver_safety test/test_driver_safety.cpp)
+  target_include_directories(driver_safety BEFORE PRIVATE test/fake_sdk)
+  set(TEST_DEPENDENCIES ${DEPENDENCIES})
+  list(REMOVE_ITEM TEST_DEPENDENCIES dynamixel_sdk)
+  ament_target_dependencies(driver_safety ${TEST_DEPENDENCIES})
 endif()
 
 ################################################################################

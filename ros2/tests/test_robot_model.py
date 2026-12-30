@@ -23,6 +23,10 @@ DESCRIPTION_LAUNCHES = (
     ROS2 / "src/robot_bringup/launch/robot_base.launch.py",
     DESCRIPTION / "launch/astro_robot_description.launch.py",
 )
+SLAM_LAUNCHES = (
+    ROS2 / "src/astro_cartographer/launch/cartographer.launch.py",
+    ROS2 / "src/astro_slam/launch/astro_slam.launch.py",
+)
 
 
 class Action:
@@ -89,13 +93,16 @@ class RobotModelTest(unittest.TestCase):
                 LaunchConfiguration=LaunchConfiguration,
                 PathJoinSubstitution=Action,
                 PythonExpression=PythonExpression,
+                ThisLaunchFileDir=Action,
             ),
             "launch.launch_description_sources": module(
                 "launch.launch_description_sources",
                 FrontendLaunchDescriptionSource=Action,
                 PythonLaunchDescriptionSource=Action,
             ),
-            "launch.conditions": module("launch.conditions", IfCondition=Action),
+            "launch.conditions": module(
+                "launch.conditions", IfCondition=Action, UnlessCondition=Action
+            ),
             "ament_index_python": module("ament_index_python"),
             "ament_index_python.packages": module(
                 "ament_index_python.packages",
@@ -249,19 +256,71 @@ class RobotModelTest(unittest.TestCase):
         )
         namespace_action = group.kwargs["actions"][0]
         self.assertEqual(namespace_action.args[0].perform({}), "robot2")
-        static_tf = next(
+        static_frames = [
+            [frame.perform({}) for frame in action.kwargs["arguments"][-2:]]
+            for action in group.kwargs["actions"]
+            if action.kwargs.get("package") == "tf2_ros"
+        ]
+        self.assertIn(["robot2/base_link", "robot2/laser"], static_frames)
+        # The URDF and odometry own these parents; a second one breaks the TF tree.
+        for _, child in static_frames:
+            self.assertNotIn(child, ("robot2/base_link", "robot2/base_footprint"))
+
+    def test_slam_launches_share_robot_namespace_and_lua_frame_prefix(self):
+        """Check both SLAM launchers namespace nodes and Cartographer frames."""
+        with patch.dict(
+            os.environ,
+            {"ASTRO_ROBOT_NAMESPACE": "robot2"},
+            clear=True,
+        ):
+            for path in SLAM_LAUNCHES:
+                with self.subTest(path=path):
+                    description = self.load_launch(path).generate_launch_description()
+                    group = next(
+                        action
+                        for action in description.actions
+                        if action.kwargs.get("actions")
+                    )
+                    namespace_action = group.kwargs["actions"][0]
+                    self.assertEqual(
+                        namespace_action.args[0].perform({}),
+                        "robot2",
+                    )
+                    cartographer = next(
+                        action
+                        for action in group.kwargs["actions"]
+                        if action.kwargs.get("package") == "cartographer_ros"
+                    )
+                    self.assertEqual(
+                        cartographer.kwargs["additional_env"][
+                            "ASTRO_ROBOT_NAMESPACE"
+                        ].perform({}),
+                        "robot2",
+                    )
+                    lua_config = path.parent.parent / "config/astro_lds_2d.lua"
+                    self.assertIn(
+                        'os.getenv("ASTRO_ROBOT_NAMESPACE")',
+                        lua_config.read_text(),
+                    )
+
+    def test_slam_launch_connects_filtered_imu_to_cartographer(self):
+        """Check the filtered IMU output is connected to Cartographer."""
+        path = SLAM_LAUNCHES[1]
+        description = self.load_launch(path).generate_launch_description()
+        group = next(
+            action for action in description.actions if action.kwargs.get("actions")
+        )
+        cartographer = next(
             action
             for action in group.kwargs["actions"]
-            if action.kwargs.get("arguments", [])[-2:]
-            and all(
-                hasattr(frame, "perform") for frame in action.kwargs["arguments"][-2:]
-            )
+            if action.kwargs.get("package") == "cartographer_ros"
         )
-        self.assertEqual(
-            [frame.perform({}) for frame in static_tf.kwargs["arguments"][-2:]],
-            ["robot2/base_link", "robot2/base_footprint"],
+        self.assertIn(("imu", "imu/data"), cartographer.kwargs["remappings"])
+        lua_config = path.parent.parent / "config/astro_lds_2d.lua"
+        self.assertIn(
+            "TRAJECTORY_BUILDER_2D.use_imu_data = true",
+            lua_config.read_text(),
         )
-        self.assertEqual(static_tf.kwargs["package"], "tf2_ros")
 
     def test_bringup_selects_the_configured_microros_agent(self):
         """Check the selected micro-ROS transport enables only its matching agent."""
@@ -352,6 +411,22 @@ class RobotModelTest(unittest.TestCase):
         ]
         self.assertEqual(local, global_radius)
         self.assertGreaterEqual(local, math.hypot(0.138 / 2 + 0.032, 0.178 / 2))
+
+    def test_waffle_costmaps_cover_urdf_base_collision_box(self):
+        params = yaml.safe_load((NAVIGATION / "param/waffle.yaml").read_text())
+        urdf = ET.parse(ROS2 / "src/robot_bringup/urdf/waffle.urdf.xacro")
+        collision = urdf.find("./link[@name='base_link']/collision")
+        origin = [float(value) for value in collision.find("origin").get("xyz").split()]
+        size = [
+            float(value) for value in collision.find("geometry/box").get("size").split()
+        ]
+        corner_radius = math.hypot(
+            abs(origin[0]) + size[0] / 2, abs(origin[1]) + size[1] / 2
+        )
+        for costmap in ("local_costmap", "global_costmap"):
+            with self.subTest(costmap=costmap):
+                radius = params[costmap][costmap]["ros__parameters"]["robot_radius"]
+                self.assertGreaterEqual(radius, corner_radius)
 
 
 class PiMicroRosTest(unittest.TestCase):

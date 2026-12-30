@@ -20,7 +20,7 @@ Controls two Dynamixel servos (left ID=1, right ID=2) via the Dynamixel SDK over
 
 ### TF Broadcast
 
-`odom → base_link`
+`odom → base_footprint`
 
 ### Parameters
 
@@ -28,11 +28,12 @@ Controls two Dynamixel servos (left ID=1, right ID=2) via the Dynamixel SDK over
 |-----------|---------|-------------|
 | `wheels.separation` | `0.287` | Distance between wheels in meters |
 | `wheels.radius` | `0.033` | Wheel radius in meters |
+| `cmd_vel_timeout` | `0.5` | Seconds without a velocity command before requesting a motor stop |
 | `enable_diagnostics` | `true` | Poll and publish motor diagnostics |
 | `diagnostics.temperature_warn_c` | `-1.0` | Temperature warning threshold; `-1` disables |
 | `diagnostics.load_warn_percent` | `-1.0` | Absolute reported-load warning threshold; `-1` disables |
 
-Both values are set at startup and must be finite and positive. The supplied model files use a
+Wheel geometry and the command timeout are set at startup and must be finite and positive. The supplied model files use a
 separation of 0.160 m for Burger and 0.287 m for Waffle and Waffle Pi;
 all three use a 0.033 m radius. The values affect both wheel commands and
 encoder odometry. Override them for a custom or calibrated design.
@@ -47,6 +48,25 @@ ros2 run astro_dynamixel_odometry astro_ros_odometry --ros-args \
 The other entries in the model files are not used by this node. Motor IDs,
 encoder resolution, velocity units, and communication settings are currently
 fixed for the XL430/U2D2 setup and must match the hardware.
+
+### Command loss and encoder failures
+
+Publish `cmd_vel` more frequently than `cmd_vel_timeout`. A steady-clock
+watchdog checks every 50 ms and sends zero velocity to both motors after a
+timeout, retrying failed stop writes until both succeed or a new command
+arrives. The driver also attempts to stop both motors on normal shutdown
+before disabling torque. Serial communication and other callbacks can delay
+the watchdog; it cannot stop a motor if communication is lost, the process is
+killed, or power fails. Use an independent hardware safety stop.
+
+The first successful encoder pair establishes the baseline without publishing
+odometry. The [XL430's continuous 32-bit positions](https://emanual.robotis.com/docs/en/dxl/x/xl430-w250/#present-position132)
+are used to measure movement, including multiple turns. If either encoder read fails, the driver skips
+odometry and TF publication and keeps both previous encoder baselines. On
+recovery, reported velocity is averaged over the time since the last successful
+pair of readings. The position difference assumes less than 2^31 ticks of travel
+between successful pairs. An actuator reboot or position reset between readings
+cannot be distinguished from movement and can make recovered odometry invalid.
 
 ### Motor diagnostics
 

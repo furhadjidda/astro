@@ -93,6 +93,7 @@ class OakCameraTest(unittest.TestCase):
                 )
                 self.assertEqual(arguments["params_file"], expected)
                 self.assertEqual(arguments["use_rviz"], "False")
+                self.assertEqual(arguments["rsp_use_composition"], "false")
                 self.assertEqual(arguments["pointcloud.enable"], "false")
                 if filename != "/custom.yaml":
                     # Inspect the selected YAML too; forwarding alone would not

@@ -7,6 +7,26 @@ const vm = require("node:vm");
 const html = fs.readFileSync(path.join(__dirname, "static/index.html"), "utf8");
 const images = html.slice(html.indexOf("const MODEL_IMAGES="), html.indexOf("\nfunction buildForm()"));
 const code = html.slice(html.indexOf("let versionEpoch=0"), html.indexOf("\nconst gb="));
+const consoleVersion = html.slice(html.indexOf("async function refreshConsoleVersion()"), html.indexOf("refreshConsoleVersion();api("));
+
+test("console version displays independently and reports lookup errors", async () => {
+    const element = {};
+    let fail = false;
+    const context = {
+        $: () => element,
+        api: async () => {
+            if (fail) throw Error("version unavailable");
+            return {version: "1.2.3"};
+        },
+    };
+    vm.runInNewContext(`${consoleVersion}; globalThis.refresh=refreshConsoleVersion;`, context);
+    await context.refresh();
+    assert.equal(element.textContent, "Console: 1.2.3");
+    fail = true;
+    await context.refresh();
+    assert.equal(element.textContent, "Console: unknown");
+    assert.equal(element.title, "version unavailable");
+});
 
 test("versions update independently and outdated requests cannot overwrite them", async () => {
     const elements = {};

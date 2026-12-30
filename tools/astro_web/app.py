@@ -1,23 +1,33 @@
 """Astro robot control UI backend.  Run: uvicorn app:app --host 127.0.0.1 --port 8000"""
 
 import asyncio
+import io
+import ipaddress
 import json
 import os
 import re
 import shlex
 import signal
+import tempfile
 import time
 import uuid
 from asyncio.subprocess import PIPE, STDOUT
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+import mode_parameters
+import modes
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from PIL import Image, UnidentifiedImageError
 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parents[1]
 CFG = ROOT / "settings.json"
 PROFILES = ROOT / "profiles.json"
+VERSION = ROOT / "VERSION"
+LEGACY_SETTINGS = {"foxglove", "video_port"}
 DEFAULTS = {
     "repo": ".",
     "fw_dir": "firmware/zephyr/astro_mcu_software",
@@ -39,6 +49,9 @@ DEFAULTS = {
     "video_port": 8080,
     "extra_make": "",
 }
+FIXED_SETTINGS = {
+    key: DEFAULTS[key] for key in ("repo", "fw_dir", "remote_dir", "extra_make")
+}
 HOST_RE, USER_RE, TOPIC_RE, NAMESPACE_RE = (
     re.compile(p)
     for p in (
@@ -49,7 +62,44 @@ HOST_RE, USER_RE, TOPIC_RE, NAMESPACE_RE = (
     )
 )
 FIRMWARE_DEVICES = {"/dev/rak_19007_esp32s3", "/dev/rak_19001_esp32s3"}
-app = FastAPI()
+workstation_modes = modes.ModeManager()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    yield
+    await workstation_modes.stop()
+    await asyncio.gather(stop_serial_session(), stop_container_session())
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.middleware("http")
+async def protect_local_console(request: Request, call_next):
+    try:
+        local_client = (
+            request.client is not None
+            and ipaddress.ip_address(request.client.host).is_loopback
+        )
+    except ValueError:
+        local_client = False
+    if not local_client or request.url.hostname not in (
+        "localhost",
+        "127.0.0.1",
+        "::1",
+    ):
+        return JSONResponse({"detail": "local console host required"}, status_code=403)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
+        if origin is not None and origin != expected:
+            return JSONResponse({"detail": "invalid request origin"}, status_code=403)
+        if request.headers.get("x-astro-request") != "1":
+            return JSONResponse(
+                {"detail": "missing console request header"}, status_code=403
+            )
+    return await call_next(request)
 
 
 def repo_path(path: str) -> Path:
@@ -57,11 +107,33 @@ def repo_path(path: str) -> Path:
     return value if value.is_absolute() else REPO_ROOT / value
 
 
+def normalize_settings(settings: dict):
+    ignored = [
+        key
+        for key, value in FIXED_SETTINGS.items()
+        if key in settings and settings[key] != value
+    ]
+    normalized = {**DEFAULTS, **settings, **FIXED_SETTINGS}
+    normalized.pop("_ignored_options", None)
+    if ignored:
+        normalized["_ignored_options"] = ignored
+    return normalized
+
+
+def reject_fixed_overrides(settings: dict):
+    changed = [
+        key
+        for key, value in FIXED_SETTINGS.items()
+        if key in settings and settings[key] != value
+    ]
+    if changed:
+        raise HTTPException(
+            400, f"these settings are fixed by the console: {', '.join(changed)}"
+        )
+
+
 def load():
-    s = dict(DEFAULTS)
-    if CFG.exists():
-        s.update(json.loads(CFG.read_text()))
-    return s
+    return normalize_settings(json.loads(CFG.read_text()) if CFG.exists() else {})
 
 
 def configured_repo(settings: dict) -> Path:
@@ -75,33 +147,36 @@ def firmware_path(settings: dict) -> Path:
     return configured_repo(settings) / value
 
 
+def validate_flash_path(settings: dict):
+    expected = configured_repo(settings) / DEFAULTS["fw_dir"]
+    if firmware_path(settings).resolve() != expected.resolve():
+        raise HTTPException(
+            400,
+            f"firmware flashing builds {expected}; set the firmware app path to that directory",
+        )
+
+
 @app.get("/api/settings")
 def get_settings():
     return load()
 
 
+@app.get("/api/version")
+def console_version():
+    try:
+        version = VERSION.read_text().strip()
+    except OSError as exc:
+        raise HTTPException(500, "console version unavailable") from exc
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise HTTPException(500, "invalid console version")
+    return {"version": version}
+
+
 def validate_firmware_selection(settings: dict):
     if settings["model"] not in ("burger", "waffle"):
         raise HTTPException(400, "robot model must be burger or waffle")
-    if not isinstance(settings["foxglove"], bool):
-        raise HTTPException(400, "Foxglove setting must be true or false")
     if not isinstance(settings["realsense"], bool):
         raise HTTPException(400, "RealSense setting must be true or false")
-    if not isinstance(settings["extra_make"], str):
-        raise HTTPException(400, "extra make variables must be text")
-    try:
-        extra_make = shlex.split(settings["extra_make"])
-    except ValueError as exc:
-        raise HTTPException(400, f"invalid extra make variables: {exc}") from exc
-    for token in extra_make:
-        key, separator, _ = token.partition("=")
-        if separator and key in (
-            "ROBOT_MODEL",
-            "FLASH_FIRMWARE",
-            "ENABLE_FOXGLOVE",
-            "ENABLE_REALSENSE",
-        ):
-            raise HTTPException(400, f"set {key} using the deployment profile instead")
 
 
 def validate_settings(s: dict):
@@ -121,17 +196,24 @@ def validate_settings(s: dict):
 
 @app.put("/api/settings")
 def put_settings(body: dict):
-    s = {**load(), **{k: v for k, v in body.items() if k in DEFAULTS}}
+    reject_fixed_overrides(body)
+    s = normalize_settings(
+        {**load(), **{k: v for k, v in body.items() if k in DEFAULTS}}
+    )
     validate_settings(s)
     CFG.write_text(json.dumps(s, indent=2))
     return s
 
 
+def read_profiles():
+    return json.loads(PROFILES.read_text()) if PROFILES.exists() else []
+
+
 @app.get("/api/profiles")
 def get_profiles():
-    profiles = json.loads(PROFILES.read_text()) if PROFILES.exists() else []
+    profiles = read_profiles()
     for profile in profiles:
-        profile["settings"] = {**DEFAULTS, **profile["settings"]}
+        profile["settings"] = normalize_settings(profile["settings"])
     return profiles
 
 
@@ -141,24 +223,30 @@ def save_profile(body: dict):
     settings = body.get("settings")
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
         raise HTTPException(400, "profile name must be between 1 and 100 characters")
-    if not isinstance(settings, dict) or not DEFAULTS.keys() <= settings.keys():
+    if (
+        not isinstance(settings, dict)
+        or not (DEFAULTS.keys() - LEGACY_SETTINGS - FIXED_SETTINGS.keys())
+        <= settings.keys()
+    ):
         raise HTTPException(400, "profile must include all deployment settings")
     if not isinstance(body.get("overwrite", False), bool):
         raise HTTPException(400, "overwrite must be true or false")
     name = name.strip()
-    settings = {k: settings[k] for k in DEFAULTS}
+    reject_fixed_overrides(settings)
+    settings = normalize_settings({k: settings[k] for k in DEFAULTS if k in settings})
     validate_settings(settings)
     firmware = body.get("firmware")
     if firmware is not None:
         render_conf(firmware)
-    profiles = get_profiles()
+    profiles = read_profiles()
     existing = next(
         (
             p
             for p in profiles
             if p["name"] == name
-            and p["settings"]["model"] == settings["model"]
-            and p["settings"]["namespace"] == settings["namespace"]
+            and p["settings"].get("model", DEFAULTS["model"]) == settings["model"]
+            and p["settings"].get("namespace", DEFAULTS["namespace"])
+            == settings["namespace"]
         ),
         None,
     )
@@ -167,6 +255,9 @@ def save_profile(body: dict):
             409, "a profile with this name, model, and namespace already exists"
         )
     if existing:
+        for key in LEGACY_SETTINGS:
+            if key in existing["settings"]:
+                settings[key] = existing["settings"][key]
         existing["settings"] = settings
         profile = existing
     else:
@@ -218,8 +309,8 @@ def in_ros(cmd, detach=False):
     )
 
 
-def in_running_ros(cmd):
-    s = load()
+def in_running_ros(cmd, settings=None):
+    s = load() if settings is None else settings
     compose_file = shlex.quote(f"{s['remote_dir']}/docker-compose.yml")
     return (
         f'docker compose -p astro -f "$HOME"/{compose_file} exec -T ros '
@@ -360,6 +451,8 @@ async def diagnostics_stream():
     settings = load()
 
     async def events():
+        target = f"{settings['user']}@{settings['host']}"
+        yield f"event: target\ndata: {json.dumps(target)}\n\n"
         process = await asyncio.create_subprocess_exec(
             "ssh",
             "-o",
@@ -367,7 +460,7 @@ async def diagnostics_stream():
             "-o",
             "ConnectTimeout=5",
             f"{settings['user']}@{settings['host']}",
-            in_running_ros(command),
+            in_running_ros(command, settings),
             stdout=PIPE,
             stderr=PIPE,
         )
@@ -386,6 +479,330 @@ async def diagnostics_stream():
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# -------------------------------------------------------------- serial monitor
+SERIAL_BAUDS = {9600, 19200, 38400, 57600, 115200, 230400}
+SERIAL_DEVICE_RE = re.compile(r"^/dev/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$")
+SERIAL_LOG_DIR = ROOT / "serial_logs"
+CONTAINER_LOG_DIR = ROOT / "ros_logs"
+SERIAL_LOG_RE = re.compile(r"^\d{8}T\d{12}Z_[0-9a-f]{32}\.log$")
+serial_session = None
+container_session = None
+
+
+def create_monitor_log(settings, device, baud, container=False):
+    directory = CONTAINER_LOG_DIR if container else SERIAL_LOG_DIR
+    directory.mkdir(mode=0o700, exist_ok=True)
+    started = datetime.now(timezone.utc)
+    name = f"{started.strftime('%Y%m%dT%H%M%S%fZ')}_{uuid.uuid4().hex}.log"
+    fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    log = os.fdopen(fd, "w", encoding="utf-8")
+    try:
+        source = (
+            f"# Compose project: astro; service: ros; directory: {settings['remote_dir']}"
+            if container
+            else f"# Device: {device}; baud: {baud}"
+        )
+        label = "ROS container" if container else "serial"
+        log.write(
+            f"# Astro {label} log: {started.isoformat()}\n"
+            f"# Target: {settings['user']}@{settings['host']}\n"
+            f"{source}\n\n"
+        )
+        log.flush()
+    except OSError:
+        log.close()
+        raise
+    return name, log
+
+
+@app.get("/api/serial/logs")
+def serial_logs():
+    return list_monitor_logs(SERIAL_LOG_DIR)
+
+
+@app.get("/api/container/logs")
+def container_logs():
+    return list_monitor_logs(CONTAINER_LOG_DIR)
+
+
+def list_monitor_logs(directory):
+    try:
+        if not directory.exists():
+            return []
+        logs = []
+        for path in sorted(directory.iterdir(), reverse=True):
+            if (
+                SERIAL_LOG_RE.fullmatch(path.name)
+                and not path.is_symlink()
+                and path.is_file()
+            ):
+                logs.append({"name": path.name, "bytes": path.stat().st_size})
+                if len(logs) == 100:
+                    break
+        return logs
+    except OSError as exc:
+        raise HTTPException(500, f"Could not list saved logs: {exc}") from exc
+
+
+@app.get("/api/serial/logs/{name}")
+def serial_log_download(name: str):
+    return monitor_log_download(SERIAL_LOG_DIR, name)
+
+
+@app.get("/api/container/logs/{name}")
+def container_log_download(name: str):
+    return monitor_log_download(CONTAINER_LOG_DIR, name)
+
+
+def monitor_log_download(directory, name):
+    if not SERIAL_LOG_RE.fullmatch(name):
+        raise HTTPException(404, "Log not found")
+    path = directory / name
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise HTTPException(404, "Log not found")
+    except OSError as exc:
+        raise HTTPException(500, f"Could not read saved log: {exc}") from exc
+    return FileResponse(path, media_type="text/plain", filename=name)
+
+
+def monitor_event(session, kind, value):
+    event = {"type": kind, "value": value}
+    try:
+        session["queue"].put_nowait(event)
+    except asyncio.QueueFull:
+        while not session["queue"].empty():
+            session["queue"].get_nowait()
+        session["queue"].put_nowait(
+            {"type": "error", "value": "Log output exceeded the browser buffer"}
+        )
+        if kind == "end":
+            session["queue"].put_nowait(event)
+        session["stop"].set()
+
+
+async def monitor_heartbeat(process):
+    while True:
+        process.stdin.write(b".")
+        await process.stdin.drain()
+        await asyncio.sleep(1)
+
+
+async def run_log_monitor(session, settings, device, baud):
+    global serial_session, container_session
+    container = session.get("container", False)
+    label = "ROS logs" if container else "Serial monitor"
+    process = None
+    heartbeat = None
+    reader = None
+    stopped = None
+    log = None
+    try:
+        try:
+            await asyncio.wait_for(session["attached"].wait(), 5)
+        except asyncio.TimeoutError:
+            monitor_event(session, "error", f"{label} stream was not attached")
+            return
+        if session["stop"].is_set():
+            return
+        name, log = create_monitor_log(settings, device, baud, container=container)
+        monitor_event(session, "log", name)
+        if container:
+            script = (ROOT / "container_log_reader.py").read_text()
+            command = f"python3 -u -c {shlex.quote(script)} {shlex.quote(settings['remote_dir'])}"
+        else:
+            script = (ROOT / "serial_reader.py").read_text()
+            command = (
+                f"python3 -u -c {shlex.quote(script)} {shlex.quote(device)} {baud}"
+            )
+        process = await asyncio.create_subprocess_exec(
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            "-o",
+            "ServerAliveInterval=5",
+            "-o",
+            "ServerAliveCountMax=2",
+            f"{settings['user']}@{settings['host']}",
+            command,
+            stdin=PIPE,
+            stdout=PIPE,
+            stderr=STDOUT,
+        )
+        heartbeat = asyncio.create_task(monitor_heartbeat(process))
+        stopped = asyncio.create_task(session["stop"].wait())
+        while not session["stop"].is_set():
+            reader = asyncio.create_task(process.stdout.readline())
+            done, _ = await asyncio.wait(
+                (reader, stopped, heartbeat), return_when=asyncio.FIRST_COMPLETED
+            )
+            if stopped in done:
+                break
+            if heartbeat in done:
+                heartbeat.result()
+            line = reader.result()
+            reader = None
+            if not line:
+                if not session["stop"].is_set():
+                    monitor_event(session, "error", f"{label} connection closed")
+                break
+            try:
+                message = json.loads(line)
+                if (
+                    not isinstance(message, dict)
+                    or message.get("type") not in ("status", "data", "error")
+                    or not isinstance(message.get("value"), str)
+                ):
+                    raise ValueError("invalid serial response")
+            except (ValueError, UnicodeDecodeError):
+                monitor_event(session, "error", line.decode(errors="replace").strip())
+                break
+            value = message["value"]
+            if message["type"] == "data":
+                log.write(value)
+                log.flush()
+            if message["type"] == "status":
+                value = f"{settings['user']}@{settings['host']}: {value}"
+            monitor_event(session, message["type"], value)
+            if message["type"] == "error":
+                break
+    except (OSError, ValueError) as exc:
+        monitor_event(session, "error", f"{label} failed: {exc}")
+    finally:
+        for task in (reader, stopped, heartbeat):
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(
+            *(task for task in (reader, stopped, heartbeat) if task is not None),
+            return_exceptions=True,
+        )
+        if process is not None:
+            process.stdin.close()
+            try:
+                await asyncio.wait_for(process.wait(), 4)
+            except asyncio.TimeoutError:
+                if process.returncode is None:
+                    process.kill()
+                await process.wait()
+                session["cleanup_error"] = (
+                    "SSH did not close cleanly; remote cleanup may be delayed"
+                )
+                monitor_event(session, "error", session["cleanup_error"])
+            if session["stop"].is_set() and process.returncode not in (0, None):
+                if "cleanup_error" not in session:
+                    session["cleanup_error"] = (
+                        f"{label} reader exited with code {process.returncode}; "
+                        "remote cleanup could not be confirmed"
+                    )
+                    monitor_event(session, "error", session["cleanup_error"])
+        if log is not None:
+            try:
+                log.close()
+            except OSError as exc:
+                monitor_event(session, "error", f"Could not close saved log: {exc}")
+        monitor_event(session, "end", f"{label} stopped")
+        if serial_session is session:
+            serial_session = None
+        if container_session is session:
+            container_session = None
+
+
+async def stop_serial_session():
+    await stop_monitor_session(serial_session)
+
+
+async def stop_container_session():
+    await stop_monitor_session(container_session)
+
+
+async def stop_monitor_session(session):
+    if session is not None:
+        session["stop"].set()
+        await session["task"]
+        if session.get("cleanup_error"):
+            raise HTTPException(502, session["cleanup_error"])
+
+
+@app.post("/api/serial/stream")
+async def serial_stream(body: dict):
+    if serial_session is not None:
+        raise HTTPException(409, "A serial monitor is already running")
+    device, baud = body.get("device"), body.get("baud")
+    if (
+        not isinstance(device, str)
+        or not SERIAL_DEVICE_RE.fullmatch(device)
+        or any(part in (".", "..") for part in device.split("/"))
+        or len(device) > 255
+    ):
+        raise HTTPException(400, "Invalid serial device path")
+    if not isinstance(baud, int) or isinstance(baud, bool) or baud not in SERIAL_BAUDS:
+        raise HTTPException(400, "Unsupported serial baud rate")
+    settings = load()
+    validate_settings(settings)
+    return start_monitor_stream(settings, device, baud)
+
+
+@app.post("/api/container/stream")
+async def container_stream():
+    if container_session is not None:
+        raise HTTPException(409, "A ROS log monitor is already running")
+    settings = load()
+    validate_settings(settings)
+    return start_monitor_stream(settings, container=True)
+
+
+def start_monitor_stream(settings, device=None, baud=None, container=False):
+    global serial_session, container_session
+    session = {
+        "stop": asyncio.Event(),
+        "attached": asyncio.Event(),
+        "queue": asyncio.Queue(maxsize=256),
+        "container": container,
+    }
+    if container:
+        container_session = session
+    else:
+        serial_session = session
+    monitor_event(
+        session, "status", f"Connecting to {settings['user']}@{settings['host']}..."
+    )
+    session["task"] = asyncio.create_task(
+        run_log_monitor(session, settings, device, baud)
+    )
+
+    async def events():
+        session["attached"].set()
+        try:
+            while True:
+                event = await session["queue"].get()
+                yield json.dumps(event) + "\n"
+                if event["type"] == "end":
+                    break
+        finally:
+            session["stop"].set()
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/serial/stop")
+async def serial_stop():
+    await stop_serial_session()
+    return {"ok": True}
+
+
+@app.post("/api/container/stop")
+async def container_stop():
+    await stop_container_session()
+    return {"ok": True}
 
 
 @app.get("/api/ros/nodes")
@@ -415,34 +832,6 @@ async def topic(name: str, mode: str = "info"):
     if not cmd:
         raise HTTPException(400, "bad mode")
     return {"text": await ssh(in_ros(cmd), 30)}
-
-
-# ---------------------------------------------------------------- video (web_video_server MJPEG)
-@app.post("/api/video/{action}")
-async def video(action: str):
-    s = load()
-    if action == "start":
-        try:
-            await ssh(in_ros("ros2 pkg prefix web_video_server"), 25)
-        except HTTPException:
-            raise HTTPException(
-                409,
-                "web_video_server missing in image. Add 'ros-humble-web-video-server' "
-                "to the Dockerfile apt list and redeploy.",
-            )
-        await ssh(
-            in_ros(
-                f"pgrep -f web_video_server >/dev/null || ros2 run web_video_server web_video_server "
-                f"--ros-args -p port:={int(s['video_port'])}",
-                detach=True,
-            ),
-            25,
-        )
-    elif action == "stop":
-        await ssh(in_ros("pkill -f web_video_server || true"), 25)
-    else:
-        raise HTTPException(404)
-    return {"base": f"http://{s['host']}:{int(s['video_port'])}"}
 
 
 # ---------------------------------------------------------------- jobs (deploy / flash / container control)
@@ -494,14 +883,9 @@ COMMANDS = {  # action -> (cwd key, argv builder)
                 f"ENABLE_OAK={str(s['oak']).lower()}",
                 f"OAK_CAMERA_MODE={s['oak_mode']}",
                 f"ENABLE_REALSENSE={str(s['realsense']).lower()}",
-                f"ENABLE_FOXGLOVE={str(s['foxglove']).lower()}",
+                "ENABLE_FOXGLOVE=false",
             ]
             + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
-            + [
-                t
-                for t in shlex.split(s["extra_make"])
-                if re.match(r"^[A-Z_]+=[\w./:@-]*$", t)
-            ]
             + [f"FIRMWARE_DEVICE={s['firmware_device']}"]
         ),
     ),
@@ -557,15 +941,23 @@ async def run_job(j, argv, cwd):
         "PYTHONUNBUFFERED": "1",
     }
     j["log"].append("$ " + " ".join(argv))
+    if j.get("cancel_requested"):
+        j.update(
+            done=True, rc=-signal.SIGTERM, ended=time.monotonic(), phase="Cancelled"
+        )
+        return
     try:
         p = await asyncio.create_subprocess_exec(
-            *argv, cwd=cwd, env=env, stdout=PIPE, stderr=STDOUT
+            *argv, cwd=cwd, env=env, stdout=PIPE, stderr=STDOUT, start_new_session=True
         )
-    except FileNotFoundError as e:
+    except OSError as e:
         j["log"].append(f"ERROR: {e}")
-        j.update(done=True, rc=127)
+        j.update(done=True, rc=127, ended=time.monotonic())
         return
     j["proc"], buf = p, ""
+    if j.get("cancel_requested"):
+        signal_job(j, signal.SIGTERM)
+        j["cancel_task"] = asyncio.create_task(escalate_cancel(j))
     while chunk := await p.stdout.read(4096):
         buf += chunk.decode(errors="replace")
         *lines, buf = re.split(r"[\r\n]", buf)
@@ -573,8 +965,13 @@ async def run_job(j, argv, cwd):
             parse(j, ln)
             j["log"].append(ln)
     j["rc"] = await p.wait()
+    if j.get("cancel_task"):
+        await j["cancel_task"]
+    j["ended"] = time.monotonic()
     j["done"] = True
-    if j["rc"] == 0:
+    if j.get("cancel_requested"):
+        j["phase"] = "Cancelled"
+    elif j["rc"] == 0:
         j["pct"], j["phase"] = 100, "Done"
 
 
@@ -587,6 +984,8 @@ async def run(action: str):
     s = load()
     if action in ("deploy", "flash-usb"):
         validate_firmware_selection(s)
+    if action == "flash-usb" or (action == "deploy" and s["flash"]):
+        validate_flash_path(s)
     sub, build = COMMANDS[action]
     cwd = configured_repo(s) / (sub if sub != "." else "")
     if not cwd.is_dir():
@@ -599,17 +998,43 @@ async def run(action: str):
         "done": False,
         "rc": None,
         "action": action,
-        "t": time.time(),
+        "t": time.monotonic(),
     }
     asyncio.create_task(run_job(jobs[jid], build(s), str(cwd)))
     return {"id": jid}
 
 
+def signal_job(j, sig):
+    try:
+        os.killpg(j["proc"].pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+async def escalate_cancel(j):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(j["proc"].pid, 0)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.1)
+    signal_job(j, signal.SIGKILL)
+
+
 @app.post("/api/jobs/{jid}/cancel")
 async def cancel(jid: str):
-    p = jobs.get(jid, {}).get("proc")
-    if p and p.returncode is None:
-        p.terminate()
+    j = jobs.get(jid)
+    if j is None:
+        raise HTTPException(404, "job not found")
+    if j["done"]:
+        raise HTTPException(409, "job already finished")
+    if not j.get("cancel_requested"):
+        j["cancel_requested"] = True
+        j["phase"] = "Cancelling"
+        if j.get("proc"):
+            signal_job(j, signal.SIGTERM)
+            j["cancel_task"] = asyncio.create_task(escalate_cancel(j))
     return {"ok": True}
 
 
@@ -623,7 +1048,11 @@ async def stream(jid: str):
             while i < len(j["log"]):
                 yield f"data: {json.dumps({'l': j['log'][i]})}\n\n"
                 i += 1
-            yield f"event: st\ndata: {json.dumps({k: j[k] for k in ('pct', 'phase', 'done', 'rc')})}\n\n"
+            state = {k: j[k] for k in ("pct", "phase", "done", "rc")}
+            state["cancelled"] = j.get("cancel_requested", False)
+            if j["action"] == "deploy":
+                state["elapsed"] = max(0, j.get("ended", time.monotonic()) - j["t"])
+            yield f"event: st\ndata: {json.dumps(state)}\n\n"
             if j["done"] and i >= len(j["log"]):
                 return
             await asyncio.sleep(0.3)
@@ -680,8 +1109,14 @@ def get_conf():
 @app.post("/api/localconf/read")
 def read_conf_for_profile(body: dict):
     settings = body.get("settings")
-    if not isinstance(settings, dict) or not DEFAULTS.keys() <= settings.keys():
+    if (
+        not isinstance(settings, dict)
+        or not (DEFAULTS.keys() - LEGACY_SETTINGS - FIXED_SETTINGS.keys())
+        <= settings.keys()
+    ):
         raise HTTPException(400, "profile must include all deployment settings")
+    reject_fixed_overrides(settings)
+    settings = normalize_settings(settings)
     validate_settings(settings)
     return conf_for_settings(settings)
 
@@ -717,13 +1152,28 @@ async def write_conf(settings: dict, items):
     if not d.is_dir():
         raise HTTPException(400, f"directory not found: {d}")
     output = render_conf(items)
-    if cur.exists():
-        cur.replace(d / "local.conf.bak")
-    cur.write_text(output)
-    p = await asyncio.create_subprocess_exec(
-        "git", "check-ignore", "-q", str(cur), cwd=d, stdout=PIPE, stderr=PIPE
-    )
-    return {"path": str(cur), "gitignored": (await p.wait()) == 0}
+    backup = d / "local.conf.bak"
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=d, delete=False) as file:
+            temp = Path(file.name)
+            file.write(output)
+        if backup.exists():
+            backup.chmod(0o600)
+        if cur.exists():
+            cur.chmod(0o600)
+            cur.replace(backup)
+        temp.replace(cur)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+    ignored = []
+    for path in (cur, backup):
+        p = await asyncio.create_subprocess_exec(
+            "git", "check-ignore", "-q", str(path), cwd=d, stdout=PIPE, stderr=PIPE
+        )
+        ignored.append((await p.wait()) == 0)
+    return {"path": str(cur), "gitignored": all(ignored)}
 
 
 @app.put("/api/localconf")
@@ -743,7 +1193,11 @@ async def load_profile(profile_id: str):
     if firmware is not None:
         result = await write_conf(settings, firmware)
     try:
-        CFG.write_text(json.dumps(settings, indent=2))
+        CFG.write_text(
+            json.dumps(
+                {k: v for k, v in settings.items() if k != "_ignored_options"}, indent=2
+            )
+        )
     except OSError as exc:
         detail = "failed to save deployment settings"
         if result is not None:
@@ -762,10 +1216,103 @@ def dashboard_script():
     return FileResponse(ROOT / "static/dashboard.js", media_type="text/javascript")
 
 
+@app.get("/serial.js")
+def serial_script():
+    return FileResponse(ROOT / "static/serial.js", media_type="text/javascript")
+
+
+@app.get("/modes.js")
+def modes_script():
+    return FileResponse(ROOT / "static/modes.js", media_type="text/javascript")
+
+
+@app.get("/api/modes")
+async def mode_status():
+    return workstation_modes.status()
+
+
+@app.get("/api/modes/parameters")
+async def mode_parameters_get():
+    model = load()["model"]
+    return {
+        "model": model,
+        "parameters": mode_parameters.load(modes.DATA / "mode_parameters.json", model),
+    }
+
+
+@app.put("/api/modes/parameters")
+async def mode_parameters_put(body: dict):
+    model = load()["model"]
+    if body.get("model") != model:
+        raise HTTPException(409, "deployment model changed; reload mode parameters")
+    return {
+        "model": model,
+        "parameters": await workstation_modes.save_parameters(
+            model, body.get("parameters")
+        ),
+    }
+
+
+@app.get("/api/modes/logs")
+def mode_logs():
+    return list_monitor_logs(modes.DATA / "mode_logs")
+
+
+@app.get("/api/modes/logs/{name}")
+def mode_log_download(name: str):
+    return monitor_log_download(modes.DATA / "mode_logs", name)
+
+
+@app.get("/api/maps")
+async def saved_maps():
+    return {"maps": modes.list_maps(), "directory": str(modes.MAPS)}
+
+
+@app.get("/api/maps/{name}/preview")
+def map_preview(name: str):
+    yaml_file = modes.map_yaml(name)
+    image_path = yaml_file.with_suffix(".pgm")
+    try:
+        with Image.open(image_path) as image:
+            if image.width * image.height > 16_000_000:
+                raise HTTPException(413, "map image is too large to preview")
+            output = io.BytesIO()
+            image.convert("L").save(output, format="PNG")
+    except (
+        OSError,
+        ValueError,
+        UnidentifiedImageError,
+        Image.DecompressionBombError,
+    ) as exc:
+        raise HTTPException(422, f"cannot preview map image: {exc}") from exc
+    return Response(
+        output.getvalue(),
+        media_type="image/png",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.post("/api/modes/start")
+async def start_mode(body: dict):
+    return await workstation_modes.start(body, load())
+
+
+@app.post("/api/modes/stop")
+async def stop_mode():
+    return await workstation_modes.stop()
+
+
+@app.post("/api/maps")
+async def save_map(body: dict):
+    return await workstation_modes.save_map(body.get("name"))
+
+
 @app.post("/api/exit")
 async def exit_console(background_tasks: BackgroundTasks):
     if any(not job["done"] for job in jobs.values()):
         raise HTTPException(409, "Wait for or cancel the running job before exiting")
+    await workstation_modes.stop()
+    await asyncio.gather(stop_serial_session(), stop_container_session())
     background_tasks.add_task(os.kill, os.getpid(), signal.SIGINT)
     return {"ok": True}
 

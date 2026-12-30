@@ -10,7 +10,7 @@ configuration, and tests listed below.
 |---|---|---|
 | `robot_bringup` | Select hardware nodes and static transforms | [Package README](../ros2/src/robot_bringup/README.md) |
 | `astro_robot_description` | Burger/Waffle URDF and robot state | [Package README](../ros2/src/astro_robot_description/README.md) |
-| `astro_odometry_tf_broadcaster` | Broadcast `odom -> base_link` | [Package README](../ros2/src/astro_odometry_tf_broadcaster/README.md) |
+| `astro_odometry_tf_broadcaster` | Broadcast `odom -> base_footprint` when `enable_dynamixel:=false` | [Package README](../ros2/src/astro_odometry_tf_broadcaster/README.md) |
 | `astro_dynamixel_odomtery` | Dynamixel drive and encoder-style odometry | [Package README](../ros2/src/astro_dynamixel_odomtery/README.md) |
 
 The Pi Docker deployment starts this launch automatically. Do not run it on a
@@ -52,6 +52,11 @@ ros2 run tf2_tools view_frames
 | `astro_cartographer` | Standalone Cartographer launch | [Package README](../ros2/src/astro_cartographer/README.md) |
 | `astro_navigation2` | Nav2 navigation with a prepared map | [Package README](../ros2/src/astro_navigation/README.md) |
 | `astro_teleop_twist_joy` | Xbox/controller publishing of `cmd_vel` | [Package README](../ros2/src/astro_teleop_twist_joy/README.md) |
+
+In workstation navigation mode, use RViz **2D Pose Estimate** promptly after
+starting Nav2. AMCL needs the robot's approximate position and heading before
+it can publish the `map` transform. If navigation has already timed out, stop
+and restart the mode, then set the pose. See the [workstation workflow](../tools/astro_web/README.md#workstation-mapping-and-navigation).
 
 Example:
 

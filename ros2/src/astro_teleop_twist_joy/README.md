@@ -18,9 +18,11 @@ Replace `robot2` with the deployed namespace and set `TURTLEBOT3_MODEL` to
 `/cmd_vel` rather than `/robot2/cmd_vel`, so the namespaced motor node will not
 receive its commands.
 
-Test with the wheels safely off the ground. The Dynamixel driver has no
-command timeout, so a lost teleoperation connection may leave the last
-velocity active; keep motor power accessible.
+Test with the wheels safely off the ground and keep motor power accessible.
+The Dynamixel driver requests a stop when commands time out, but communication
+failures can prevent the stop from reaching the motors. On Linux, teleop
+continues publishing the selected velocity after a key is released; use S or
+space to stop.
 
 ### Published Topics
 

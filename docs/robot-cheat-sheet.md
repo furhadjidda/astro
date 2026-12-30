@@ -306,7 +306,7 @@ ros2 launch robot_bringup robot_base.launch.py \
   enable_realsense:=false \
   enable_dynamixel:=true
 
-ros2 launch astro_slam astro_slam.launch.py
+ros2 launch astro_slam astro_slam.launch.py robot_namespace:=robot1
 ros2 launch astro_navigation2 navigation2.launch.py
 ros2 run astro_teleop teleop_keyboard
 ```
@@ -315,6 +315,8 @@ The Docker container starts `robot_base.launch.py` automatically. Do not launch
 a duplicate bringup while the container service is already running.
 Replace `robot1` with the deployed namespace. For Foxglove setup, see
 [Foxglove](foxglove.md).
+For Cartographer inputs, frame requirements, and the standalone launch option,
+see the [SLAM guide](slam.md).
 
 ## 🟥 Stop or restart individual nodes
 

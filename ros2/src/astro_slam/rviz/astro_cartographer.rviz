@@ -47,44 +47,11 @@ Visualization Manager:
       Frame Timeout: 15
       Frames:
         All Enabled: true
-        base_footprint:
-          Value: true
-        base_link:
-          Value: true
-        base_scan:
-          Value: true
-        caster_back_link:
-          Value: true
-        imu_link:
-          Value: true
-        map:
-          Value: true
-        odom:
-          Value: true
-        wheel_left_link:
-          Value: true
-        wheel_right_link:
-          Value: true
       Marker Scale: 1
       Name: TF
       Show Arrows: true
       Show Axes: true
       Show Names: true
-      Tree:
-        map:
-          odom:
-            base_footprint:
-              base_link:
-                base_scan:
-                  {}
-                caster_back_link:
-                  {}
-                imu_link:
-                  {}
-                wheel_left_link:
-                  {}
-                wheel_right_link:
-                  {}
       Update Interval: 0
       Value: true
     - Alpha: 1
@@ -117,7 +84,7 @@ Visualization Manager:
         Filter size: 1000
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /scan
+        Value: scan
       Use Fixed Frame: true
       Use rainbow: true
       Value: true
@@ -158,7 +125,7 @@ Visualization Manager:
         Filter size: 1000
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /odom
+        Value: odom
       Value: false
     - Alpha: 0.699999988079071
       Class: rviz_default_plugins/Map
@@ -172,13 +139,13 @@ Visualization Manager:
         Filter size: 1000
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /map
+        Value: map
       Update Topic:
         Depth: 5
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /map_updates
+        Value: map_updates
       Use Timestamp: false
       Value: true
     - Class: rviz_common/Group
@@ -197,13 +164,13 @@ Visualization Manager:
                 Filter size: 1000
                 History Policy: Keep Last
                 Reliability Policy: Reliable
-                Value: /global_costmap/costmap
+                Value: global_costmap/costmap
               Update Topic:
                 Depth: 5
                 Durability Policy: Volatile
                 History Policy: Keep Last
                 Reliability Policy: Reliable
-                Value: /global_costmap/costmap_updates
+                Value: global_costmap/costmap_updates
               Use Timestamp: false
               Value: true
             - Alpha: 1
@@ -232,7 +199,7 @@ Visualization Manager:
                 Filter size: 10
                 History Policy: Keep Last
                 Reliability Policy: Reliable
-                Value: /global_plan
+                Value: global_plan
               Value: true
           Enabled: true
           Name: Global Map
@@ -249,7 +216,7 @@ Visualization Manager:
                 Filter size: 10
                 History Policy: Keep Last
                 Reliability Policy: Reliable
-                Value: /local_costmap/footprint
+                Value: local_costmap/footprint
               Value: true
             - Alpha: 0.699999988079071
               Class: rviz_default_plugins/Map
@@ -263,13 +230,13 @@ Visualization Manager:
                 Filter size: 10
                 History Policy: Keep Last
                 Reliability Policy: Reliable
-                Value: /local_costmap/costmap
+                Value: local_costmap/costmap
               Update Topic:
                 Depth: 5
                 Durability Policy: Volatile
                 History Policy: Keep Last
                 Reliability Policy: Reliable
-                Value: /local_costmap/costmap_updates
+                Value: local_costmap/costmap_updates
               Use Timestamp: false
               Value: true
             - Alpha: 1
@@ -298,7 +265,7 @@ Visualization Manager:
                 Filter size: 10
                 History Policy: Keep Last
                 Reliability Policy: Reliable
-                Value: /local_plan
+                Value: local_plan
               Value: true
           Enabled: true
           Name: Local Map
@@ -321,7 +288,7 @@ Visualization Manager:
             Filter size: 10
             History Policy: Keep Last
             Reliability Policy: Reliable
-            Value: /particlecloud
+            Value: particlecloud
           Value: true
       Enabled: false
       Name: Navigation
@@ -357,7 +324,7 @@ Visualization Manager:
             Filter size: 10
             History Policy: Keep Last
             Reliability Policy: Reliable
-            Value: /scan_matched_points2
+            Value: scan_matched_points2
           Use Fixed Frame: true
           Use rainbow: true
           Value: true
@@ -371,7 +338,7 @@ Visualization Manager:
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
-            Value: /trajectory_node_list
+            Value: trajectory_node_list
           Value: false
         - Class: rviz_default_plugins/MarkerArray
           Enabled: false
@@ -383,7 +350,7 @@ Visualization Manager:
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
-            Value: /constraint_list
+            Value: constraint_list
           Value: false
         - Class: rviz_default_plugins/MarkerArray
           Enabled: false
@@ -395,7 +362,7 @@ Visualization Manager:
             Durability Policy: Volatile
             History Policy: Keep Last
             Reliability Policy: Reliable
-            Value: /landmark_poses_list
+            Value: landmark_poses_list
           Value: false
       Enabled: true
       Name: Cartographer
@@ -417,7 +384,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /move_base_simple/goal
+        Value: move_base_simple/goal
     - Class: rviz_default_plugins/PublishPoint
       Single click: true
       Topic:
@@ -425,7 +392,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /clicked_point
+        Value: clicked_point
     - Class: rviz_default_plugins/SetInitialPose
       Covariance x: 0.25
       Covariance y: 0.25

@@ -10,7 +10,7 @@ or in the Ubuntu 24.04 host development environment.
 | `robot_bringup` | `robot_bringup` | Launch | Main launch file — brings up hardware drivers and transforms |
 | `astro_robot_description` | `astro_robot_description` | Description | URDF models (burger/waffle), meshes, and state publishers |
 | `astro_sensor_publisher` | `astro_sensor` | Python | Re-stamps raw micro-ROS sensor messages with synchronized ROS time |
-| `astro_odometry_tf_broadcaster` | `astro_odometry_tf_broadcaster` | C++ | Subscribes to `/odom` and broadcasts the `odom -> base_link` TF |
+| `astro_odometry_tf_broadcaster` | `astro_odometry_tf_broadcaster` | C++ | Subscribes to `/odom` and broadcasts the `odom -> base_footprint` TF; bringup starts it only when `enable_dynamixel:=false` |
 | `astro_dynamixel_odomtery` | `astro_dynamixel_odometry` | C++ | Dynamixel XL430 servo driver with diff-drive odometry |
 | `astro_slam` | `astro_slam` | Launch | Cartographer SLAM + Madgwick IMU filter |
 | `astro_cartographer` | `astro_cartographer` | Launch | Standalone Cartographer launch (without IMU filter) |

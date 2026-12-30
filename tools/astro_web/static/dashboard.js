@@ -1,7 +1,9 @@
 const diagnosticState = new Map();
 let diagnosticEpoch = 0;
 let diagnosticTimer = null;
+let diagnosticRenderTimer = null;
 let diagnosticSource = null;
+const diagnosticTargetKey = settings => JSON.stringify([settings.user, settings.host, settings.remote_dir]);
 
 function diagnosticNamespace(name) {
     const [node, task] = name.split(": ", 2);
@@ -20,6 +22,10 @@ function escapeDiagnostic(value) {
     })[char]);
 }
 
+function isFirmwareDiagnostic(name) {
+    return !name.includes(": ") && name.endsWith("/firmware");
+}
+
 function diagnosticPlot(label, unit, points) {
     if (!points.length) return "";
     const values = points.map(point => point.value);
@@ -34,10 +40,29 @@ function diagnosticPlot(label, unit, points) {
 
 function renderDiagnostics(now = Date.now()) {
     const groups = new Map();
+    const watchdogs = new Map();
+    const firmwareNames = new Set();
     for (const entry of diagnosticState.values()) {
+        const status = entry.status;
+        if (isFirmwareDiagnostic(status.name)) firmwareNames.add(status.name);
+        const source = status.values.find(item => item.key === "source_status")?.value;
+        if (source && source.endsWith("/firmware") &&
+            status.name.split(": ").pop() === `watchdog/${source}`) {
+            const previous = watchdogs.get(source);
+            if (!previous || entry.seen > previous.seen) watchdogs.set(source, entry);
+        }
         const namespace = diagnosticNamespace(entry.status.name);
         if (!groups.has(namespace)) groups.set(namespace, []);
         groups.get(namespace).push(entry);
+    }
+    for (const [name] of watchdogs) {
+        if (firmwareNames.has(name)) continue;
+        const namespace = diagnosticNamespace(name);
+        if (!groups.has(namespace)) groups.set(namespace, []);
+        groups.get(namespace).push({
+            status: {name, hardware_id: "", message: "No firmware diagnostic received in this session", values: []},
+            placeholder: true, acceleration: [], angular: [],
+        });
     }
     if (!groups.size) {
         $("diagnosticResults").innerHTML = '<div class="card msg">No diagnostics received. Check that the robot publishes /diagnostics on the configured ROS domain.</div>';
@@ -46,8 +71,20 @@ function renderDiagnostics(now = Date.now()) {
     const html = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([namespace, entries]) => {
         const components = entries.sort((a, b) => a.status.name.localeCompare(b.status.name)).map(entry => {
             const s = entry.status, stale = now - entry.seen > 15000;
-            const level = stale ? "STALE" : (["OK", "WARN", "ERROR", "STALE"][s.level] || "UNKNOWN");
-            const fields = s.values.map(item => `<tr><th>${escapeDiagnostic(item.key)}</th><td>${escapeDiagnostic(item.value)}</td></tr>`).join("");
+            const level = entry.placeholder ? "NO DATA" : stale ? "STALE" : (["OK", "WARN", "ERROR", "STALE"][s.level] || "UNKNOWN");
+            let fields = s.values.map(item => `<tr><th>${escapeDiagnostic(item.key)}</th><td>${escapeDiagnostic(item.value)}</td></tr>`).join("");
+            if (isFirmwareDiagnostic(s.name)) {
+                const watchdog = watchdogs.get(s.name);
+                const age = watchdog?.status.values.find(item => item.key === "last_status_age_s")?.value;
+                let text = "unavailable (no Pi watchdog received)";
+                if (watchdog) {
+                    const elapsed = Math.max(0, Math.floor((now - watchdog.seen) / 1000));
+                    const number = age && age.trim() !== "" ? Number(age) : NaN;
+                    const reading = Number.isFinite(number) && number >= 0 ? `${age} s` : "unavailable";
+                    text = `${reading} (Pi watchdog update ${elapsed}s ago${now - watchdog.seen > 15000 ? "; stale" : ""})`;
+                }
+                fields += `<tr><th>Last firmware diagnostic age (Pi watchdog)</th><td>${escapeDiagnostic(text)}</td></tr>`;
+            }
             let bar = "";
             const component = s.name.split(": ").pop();
             const key = component === "system/cpu" ? "usage_percent" :
@@ -59,7 +96,9 @@ function renderDiagnostics(now = Date.now()) {
             }
             const plots = diagnosticPlot("Acceleration magnitude", "m/s²", entry.acceleration) +
                 diagnosticPlot("Angular speed", "rad/s", entry.angular);
-            return `<article class="diagnostic-component"><div class="diagnostic-heading"><h3>${escapeDiagnostic(s.name)}</h3><span class="diagnostic-level level-${level.toLowerCase()}">${level}</span></div><p class="sub">${escapeDiagnostic(s.message)} · ${escapeDiagnostic(s.hardware_id || "No hardware ID")} · last seen ${Math.floor((now - entry.seen) / 1000)}s ago</p>${bar}${plots}<table><tbody>${fields}</tbody></table></article>`;
+            const lastSeen = entry.placeholder ? "" : ` · last seen ${Math.max(0, Math.floor((now - entry.seen) / 1000))}s ago`;
+            const levelClass = entry.placeholder ? "unknown" : level.toLowerCase();
+            return `<article class="diagnostic-component"><div class="diagnostic-heading"><h3>${escapeDiagnostic(s.name)}</h3><span class="diagnostic-level level-${levelClass}">${level}</span></div><p class="sub">${escapeDiagnostic(s.message)} · ${escapeDiagnostic(s.hardware_id || "No hardware ID")}${lastSeen}</p>${bar}${plots}<table><tbody>${fields}</tbody></table></article>`;
         }).join("");
         return `<div class="card diagnostic-group"><h2>Namespace: ${escapeDiagnostic(namespace)}</h2><p class="sub">${entries.length} diagnostic component${entries.length === 1 ? "" : "s"}</p><div class="diagnostic-components">${components}</div></div>`;
     }).join("");
@@ -84,6 +123,16 @@ async function updateDiagnostics(epoch) {
 
 function receiveDiagnostic(status, now) {
     const id = JSON.stringify([status.name, status.hardware_id]);
+    const startup = !status.hardware_id && status.message === "Node starting up";
+    if (startup) {
+        if ([...diagnosticState.values()].some(entry =>
+            entry.status.name === status.name && entry.status.message !== "Node starting up")) return;
+    } else {
+        const startupId = JSON.stringify([status.name, ""]);
+        if (diagnosticState.get(startupId)?.status.message === "Node starting up") {
+            diagnosticState.delete(startupId);
+        }
+    }
     let entry = diagnosticState.get(id);
     if (!entry) {
         entry = {acceleration: [], angular: []};
@@ -104,25 +153,39 @@ function startDiagnostics() {
     diagnosticState.clear();
     $("diagnosticResults").innerHTML = "";
     $("diagnosticMessage").textContent = "Connecting to diagnostics…";
-    diagnosticSource = new EventSource("/api/ros/diagnostics/stream");
-    diagnosticSource.onmessage = event => {
+    const source = new EventSource("/api/ros/diagnostics/stream");
+    diagnosticSource = source;
+    let target = "unknown target";
+    source.addEventListener("target", event => {
+        if (source !== diagnosticSource) return;
+        target = JSON.parse(event.data);
+        $("diagnosticMessage").textContent = `Connecting to ${target}…`;
+    });
+    source.onmessage = event => {
+        if (source !== diagnosticSource) return;
         try {
             const now = Date.now();
             receiveDiagnostic(JSON.parse(event.data), now);
             renderDiagnostics(now);
-            $("diagnosticMessage").textContent = `Live · updated ${new Date(now).toLocaleTimeString()}`;
+            $("diagnosticMessage").textContent = `Live from ${target} · updated ${new Date(now).toLocaleTimeString()}`;
         } catch (error) {
             $("diagnosticMessage").textContent = `Invalid diagnostics update: ${error.message}`;
         }
     };
-    diagnosticSource.onerror = () => {
-        $("diagnosticMessage").textContent = "Diagnostics connection lost; reconnecting…";
+    source.onerror = () => {
+        if (source !== diagnosticSource) return;
+        $("diagnosticMessage").textContent = `Diagnostics connection to ${target} lost; reconnecting…`;
     };
+    diagnosticRenderTimer = setInterval(() => {
+        if (diagnosticState.size) renderDiagnostics();
+    }, 1000);
 }
 
 function stopDiagnostics() {
     diagnosticEpoch++;
     clearTimeout(diagnosticTimer);
+    clearInterval(diagnosticRenderTimer);
+    diagnosticRenderTimer = null;
     if (diagnosticSource) {
         diagnosticSource.close();
         diagnosticSource = null;
@@ -130,7 +193,7 @@ function stopDiagnostics() {
 }
 
 async function exitConsole() {
-    if (!confirm("Stop the local web console? This will disconnect all console users but will not stop the robot.")) return;
+    if (!confirm("Stop the local web console and its workstation mode? This disconnects all console users but does not stop Pi bringup.")) return;
     try {
         await api("/api/exit", {method: "POST"});
         stopDiagnostics();

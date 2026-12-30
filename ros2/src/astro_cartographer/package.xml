@@ -2,19 +2,17 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>astro_cartographer</name>
-  <version>2.1.5</version>
-  <description>
-    ROS 2 launch scripts for cartographer
-  </description>
-  <maintainer email="willson@robotis.com">Will Son</maintainer>
+  <version>0.0.0</version>
+  <description>Namespace-aware Cartographer launch files for Astro 2D laser SLAM</description>
+  <maintainer email="furhadjidda@gmail.com">Furhad Jidda</maintainer>
   <license>Apache 2.0</license>
-  <url type="website">http://turtlebot3.robotis.com</url>
-  <url type="repository">https://github.com/ROBOTIS-GIT/turtlebot3</url>
-  <url type="bugtracker">https://github.com/ROBOTIS-GIT/turtlebot3/issues</url>
-  <author email="thlim@robotis.com">Darby Lim</author>
-  <author email="pyo@robotis.com">Pyo</author>
+  <url type="repository">https://github.com/furhadjidda/astro</url>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>ament_index_python</exec_depend>
   <exec_depend>cartographer_ros</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rviz2</exec_depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>
