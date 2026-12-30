@@ -100,7 +100,9 @@ class RobotModelTest(unittest.TestCase):
                 FrontendLaunchDescriptionSource=Action,
                 PythonLaunchDescriptionSource=Action,
             ),
-            "launch.conditions": module("launch.conditions", IfCondition=Action),
+            "launch.conditions": module(
+                "launch.conditions", IfCondition=Action, UnlessCondition=Action
+            ),
             "ament_index_python": module("ament_index_python"),
             "ament_index_python.packages": module(
                 "ament_index_python.packages",
@@ -254,19 +256,15 @@ class RobotModelTest(unittest.TestCase):
         )
         namespace_action = group.kwargs["actions"][0]
         self.assertEqual(namespace_action.args[0].perform({}), "robot2")
-        static_tf = next(
-            action
+        static_frames = [
+            [frame.perform({}) for frame in action.kwargs["arguments"][-2:]]
             for action in group.kwargs["actions"]
-            if action.kwargs.get("arguments", [])[-2:]
-            and all(
-                hasattr(frame, "perform") for frame in action.kwargs["arguments"][-2:]
-            )
-        )
-        self.assertEqual(
-            [frame.perform({}) for frame in static_tf.kwargs["arguments"][-2:]],
-            ["robot2/base_link", "robot2/base_footprint"],
-        )
-        self.assertEqual(static_tf.kwargs["package"], "tf2_ros")
+            if action.kwargs.get("package") == "tf2_ros"
+        ]
+        self.assertIn(["robot2/base_link", "robot2/laser"], static_frames)
+        # The URDF and odometry own these parents; a second one breaks the TF tree.
+        for _, child in static_frames:
+            self.assertNotIn(child, ("robot2/base_link", "robot2/base_footprint"))
 
     def test_slam_launches_share_robot_namespace_and_lua_frame_prefix(self):
         """Check both SLAM launchers namespace nodes and Cartographer frames."""

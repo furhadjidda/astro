@@ -45,7 +45,7 @@ Pre-configured RViz layouts in `config/rviz/`:
 
 ```bash
 # Odometry
-ros2 run tf2_ros static_transform_publisher 0 0 0 0 0 0 1 odom base_link
+ros2 run tf2_ros static_transform_publisher 0 0 0 0 0 0 1 odom base_footprint
 
 # IMU
 ros2 run tf2_ros static_transform_publisher 0 0 0 0 0 0 map imu_frame

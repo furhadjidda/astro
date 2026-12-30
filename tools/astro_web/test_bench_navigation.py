@@ -42,6 +42,10 @@ class BenchNavigationTest(unittest.TestCase):
                     params["bt_navigator"]["ros__parameters"]["odom_topic"],
                     "/robot_test/odom",
                 )
+                self.assertEqual(
+                    params["controller_server"]["ros__parameters"]["odom_topic"],
+                    "/robot_test/odom",
+                )
                 for name in ("local_costmap", "global_costmap"):
                     costmap = params[name][name]["ros__parameters"]
                     self.assertEqual(costmap["robot_radius"], radius)

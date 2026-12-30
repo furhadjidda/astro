@@ -59,7 +59,7 @@ class SensorSynchronization(Node):
         odom_out = Odometry()
         odom_out.header.stamp = now
         odom_out.header.frame_id = f"{self.frame_prefix}odom"
-        odom_out.child_frame_id = f"{self.frame_prefix}base_link"
+        odom_out.child_frame_id = f"{self.frame_prefix}base_footprint"
         odom_out.pose = msg.pose
         odom_out.twist = msg.twist
         self.synchronized_odom_publisher.publish(odom_out)

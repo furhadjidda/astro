@@ -51,13 +51,13 @@ constexpr float UPDATE_RATE = 10.0;                   // Update rate in Hz
  * @details
  * The OdometryNode class initializes the Dynamixel motors, sets them to velocity mode, and enables torque.
  * It subscribes to the "cmd_vel" topic to receive velocity commands and publishes odometry information
- * on the "odom" topic. The node also broadcasts the transform between the "odom" and "base_link" frames.
+ * on the "odom" topic. The node also broadcasts the transform between the "odom" and "base_footprint" frames.
  *
  * The class handles the following tasks:
  * - Initializing and configuring Dynamixel motors.
  * - Subscribing to velocity commands.
  * - Calculating and publishing odometry information.
- * - Broadcasting the transform between "odom" and "base_link".
+ * - Broadcasting the transform between "odom" and "base_footprint".
  *
  * @note
  * The node assumes the use of two Dynamixel motors for differential drive.
@@ -557,7 +557,7 @@ class OdometryNode : public rclcpp::Node {
         auto odom_msg = std::make_unique<nav_msgs::msg::Odometry>();
         odom_msg->header.stamp = this->get_clock()->now();
         odom_msg->header.frame_id = prefixedFrame("odom");
-        odom_msg->child_frame_id = prefixedFrame("base_link");
+        odom_msg->child_frame_id = prefixedFrame("base_footprint");
 
         // Position
         odom_msg->pose.pose.position.x = x_;
@@ -573,11 +573,11 @@ class OdometryNode : public rclcpp::Node {
 
         odom_publisher_->publish(std::move(odom_msg));
 
-        // Broadcast odom -> base_link TF
+        // Broadcast odom -> base_footprint TF; the URDF owns base_footprint -> base_link
         geometry_msgs::msg::TransformStamped tf_msg;
         tf_msg.header.stamp = this->get_clock()->now();
         tf_msg.header.frame_id = prefixedFrame("odom");
-        tf_msg.child_frame_id = prefixedFrame("base_link");
+        tf_msg.child_frame_id = prefixedFrame("base_footprint");
         tf_msg.transform.translation.x = x_;
         tf_msg.transform.translation.y = y_;
         tf_msg.transform.translation.z = 0.0;

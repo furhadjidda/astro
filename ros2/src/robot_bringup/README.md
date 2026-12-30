@@ -105,7 +105,7 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 ## Nodes Launched
 
 - `micro_ros_agent` — Bridge between micro-ROS (Pico/Zephyr) and ROS 2
-- `astro_odometry_tf_broadcaster` — Publishes `odom → base_link` TF from odometry
+- `astro_odometry_tf_broadcaster` — Publishes `odom → base_footprint` TF from odometry (only when `enable_dynamixel:=false`; otherwise the Dynamixel node publishes it)
 - `astro_dynamixel_odometry` — Dynamixel servo driver (when enabled)
 - `sllidar_node` — RPLidar driver (when enabled)
 - `robot_state_publisher` + `joint_state_publisher` — URDF-based TF tree
@@ -115,4 +115,4 @@ to UDP on port 8888; see the [Pi deployment guide](../../README.md).
 - `ros_time_publisher` — 1 kHz clock for micro-ROS sync
 - `astro_sensor` — Sensor timestamp synchronization
 - `astro_diagnostics` — Standard host, sensor and source-health diagnostics
-- Static TF publishers: `base_link → base_footprint`, `imu_link`, `laser`, `camera_link`
+- Static TF publishers from `base_link` to `imu_link`, `laser`, `camera_link` (the URDF provides `base_footprint → base_link`)

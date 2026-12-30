@@ -3,7 +3,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import (
     FrontendLaunchDescriptionSource,
     PythonLaunchDescriptionSource,
@@ -235,20 +235,8 @@ def generate_launch_description():
         package="astro_odometry_tf_broadcaster",
         executable="odometry_tf_broadcaster",
         parameters=[{"frame_prefix": frame_prefix}],
-    )
-    base_link_to_base_footprint = Node(
-        package="tf2_ros",
-        executable="static_transform_publisher",
-        arguments=[
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            "0",
-            PythonExpression(["'", robot_namespace, "/base_link'"]),
-            PythonExpression(["'", robot_namespace, "/base_footprint'"]),
-        ],
+        # The Dynamixel node broadcasts this TF itself.
+        condition=UnlessCondition(LaunchConfiguration("enable_dynamixel")),
     )
     base_link_to_imu_link = Node(
         package="tf2_ros",
@@ -467,7 +455,6 @@ def generate_launch_description():
                 microros_serial_node,
                 microros_udp_node,
                 odometry_tf2_broadcaster,
-                base_link_to_base_footprint,
                 base_link_to_imu_link,
                 base_link_to_laser_link,
                 base_link_to_camera_link,

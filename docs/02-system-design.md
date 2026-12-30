@@ -71,7 +71,7 @@ selected hardware and supporting nodes:
 - `micro_ros_agent` for serial or UDP micro-ROS transport
 - `astro_sensor` to synchronize micro-ROS sensor timestamps
 - `ros_time_publisher` to publish the shared ROS clock
-- `astro_odometry_tf_broadcaster` to publish `odom -> base_link`
+- `astro_odometry_tf_broadcaster` to publish `odom -> base_footprint` when `enable_dynamixel:=false`
 - `astro_dynamixel_odometry` for Waffle/Dynamixel odometry
 - `sllidar_node` for A1 or C1 lidar
 - `realsense2_camera` for RealSense D455 when enabled

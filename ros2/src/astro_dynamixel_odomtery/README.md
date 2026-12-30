@@ -20,7 +20,7 @@ Controls two Dynamixel servos (left ID=1, right ID=2) via the Dynamixel SDK over
 
 ### TF Broadcast
 
-`odom → base_link`
+`odom → base_footprint`
 
 ### Parameters
 

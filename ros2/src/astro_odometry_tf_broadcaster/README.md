@@ -12,4 +12,4 @@ Subscribes to odometry messages and broadcasts the corresponding TF transform.
 
 ### TF Broadcast
 
-Publishes `odom → base_link` transform extracted from the odometry message's pose, using the message's `frame_id` and `child_frame_id`.
+Publishes `odom → base_footprint` transform extracted from the odometry message's pose, using the message's `frame_id` and `child_frame_id`.

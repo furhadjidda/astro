@@ -63,7 +63,8 @@ def configured_parameters(defaults, namespace, model, tuning=None):
         raise ValueError(
             "unsupported Jazzy Nav2 controller; bench limits were not applied"
         )
-    controller["enable_stamped_cmd_vel"] = False
+    # MPPI limits acceleration from the current speed, so it needs live odometry.
+    controller.update(odom_topic=odom_topic, enable_stamped_cmd_vel=False)
     controller["FollowPath"].update(
         vx_max=linear_speed,
         vx_min=-linear_speed,

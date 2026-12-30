@@ -10,7 +10,7 @@ configuration, and tests listed below.
 |---|---|---|
 | `robot_bringup` | Select hardware nodes and static transforms | [Package README](../ros2/src/robot_bringup/README.md) |
 | `astro_robot_description` | Burger/Waffle URDF and robot state | [Package README](../ros2/src/astro_robot_description/README.md) |
-| `astro_odometry_tf_broadcaster` | Broadcast `odom -> base_link` | [Package README](../ros2/src/astro_odometry_tf_broadcaster/README.md) |
+| `astro_odometry_tf_broadcaster` | Broadcast `odom -> base_footprint` when `enable_dynamixel:=false` | [Package README](../ros2/src/astro_odometry_tf_broadcaster/README.md) |
 | `astro_dynamixel_odomtery` | Dynamixel drive and encoder-style odometry | [Package README](../ros2/src/astro_dynamixel_odomtery/README.md) |
 
 The Pi Docker deployment starts this launch automatically. Do not run it on a
