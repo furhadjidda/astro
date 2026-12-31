@@ -44,6 +44,8 @@ DEFAULTS = {
     "oak": False,
     "oak_mode": "rgb",
     "realsense": False,
+    "realsense_mode": "rgb",
+    "publish_odom_tf": True,
     "foxglove": False,
     "domain_id": 10,
     "video_port": 8080,
@@ -177,6 +179,10 @@ def validate_firmware_selection(settings: dict):
         raise HTTPException(400, "robot model must be burger or waffle")
     if not isinstance(settings["realsense"], bool):
         raise HTTPException(400, "RealSense setting must be true or false")
+    if settings["realsense_mode"] not in ("rgb", "rgbd"):
+        raise HTTPException(400, "RealSense mode must be rgb or rgbd")
+    if not isinstance(settings["publish_odom_tf"], bool):
+        raise HTTPException(400, "odometry TF setting must be true or false")
 
 
 def validate_settings(s: dict):
@@ -883,6 +889,8 @@ COMMANDS = {  # action -> (cwd key, argv builder)
                 f"ENABLE_OAK={str(s['oak']).lower()}",
                 f"OAK_CAMERA_MODE={s['oak_mode']}",
                 f"ENABLE_REALSENSE={str(s['realsense']).lower()}",
+                f"REALSENSE_CAMERA_MODE={s['realsense_mode']}",
+                f"PUBLISH_ODOM_TF={str(s['publish_odom_tf']).lower()}",
                 "ENABLE_FOXGLOVE=false",
             ]
             + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
@@ -1300,6 +1308,11 @@ async def start_mode(body: dict):
 @app.post("/api/modes/stop")
 async def stop_mode():
     return await workstation_modes.stop()
+
+
+@app.post("/api/modes/rtabmap/stop")
+async def stop_rtabmap():
+    return await workstation_modes.stop(expected_mode="rtabmap")
 
 
 @app.post("/api/maps")

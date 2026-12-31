@@ -20,6 +20,12 @@ from fastapi import BackgroundTasks, HTTPException
 
 
 class WorkstationUiTest(unittest.IsolatedAsyncioTestCase):
+    async def test_rtabmap_stop_targets_only_rtabmap(self):
+        manager = types.SimpleNamespace(stop=AsyncMock(return_value={"state": "idle"}))
+        with patch.object(app, "workstation_modes", manager):
+            self.assertEqual(await app.stop_rtabmap(), {"state": "idle"})
+        manager.stop.assert_awaited_once_with(expected_mode="rtabmap")
+
     async def test_saved_map_preview_and_incomplete_map_rejection(self):
         with tempfile.TemporaryDirectory() as temp:
             maps = Path(temp)
@@ -893,7 +899,15 @@ class RealSenseDeploymentTest(unittest.TestCase):
             config.write_text('{"model": "burger", "oak": true}')
             with patch.object(app, "CFG", config):
                 self.assertIs(app.get_settings()["realsense"], False)
+                self.assertEqual(app.get_settings()["realsense_mode"], "rgb")
                 self.assertIs(app.put_settings({"realsense": True})["realsense"], True)
+                self.assertEqual(
+                    app.put_settings({"realsense_mode": "rgbd"})["realsense_mode"],
+                    "rgbd",
+                )
+                self.assertEqual(
+                    json.loads(config.read_text())["realsense_mode"], "rgbd"
+                )
                 self.assertIs(json.loads(config.read_text())["realsense"], True)
                 self.assertIs(app.get_settings()["oak"], True)
                 self.assertIs(
@@ -904,17 +918,24 @@ class RealSenseDeploymentTest(unittest.TestCase):
         for model in ("burger", "waffle"):
             for enabled in (False, True):
                 for flash in (False, True):
-                    with self.subTest(model=model, enabled=enabled, flash=flash):
-                        settings = {
-                            **app.DEFAULTS,
-                            "model": model,
-                            "realsense": enabled,
-                            "flash": flash,
-                        }
-                        args = app.COMMANDS["deploy"][1](settings)
-                        self.assertIn(f"ENABLE_REALSENSE={str(enabled).lower()}", args)
-                        self.assertIn(f"ROBOT_MODEL={model}", args)
-                        self.assertEqual("FLASH_FIRMWARE=1" in args, flash)
+                    for mode in ("rgb", "rgbd"):
+                        with self.subTest(
+                            model=model, enabled=enabled, flash=flash, mode=mode
+                        ):
+                            settings = {
+                                **app.DEFAULTS,
+                                "model": model,
+                                "realsense": enabled,
+                                "realsense_mode": mode,
+                                "flash": flash,
+                            }
+                            args = app.COMMANDS["deploy"][1](settings)
+                            self.assertIn(
+                                f"ENABLE_REALSENSE={str(enabled).lower()}", args
+                            )
+                            self.assertIn(f"REALSENSE_CAMERA_MODE={mode}", args)
+                            self.assertIn(f"ROBOT_MODEL={model}", args)
+                            self.assertEqual("FLASH_FIRMWARE=1" in args, flash)
 
     def test_invalid_or_conflicting_option_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -922,12 +943,32 @@ class RealSenseDeploymentTest(unittest.TestCase):
                 for body in (
                     {"realsense": "false"},
                     {"realsense": 1},
+                    {"realsense_mode": "depth"},
+                    {"realsense_mode": None},
                     {"extra_make": "ENABLE_REALSENSE=true"},
                 ):
                     with self.subTest(body=body):
                         with self.assertRaises(HTTPException) as raised:
                             app.put_settings(body)
                         self.assertEqual(raised.exception.status_code, 400)
+
+
+class OdometryTfDeploymentTest(unittest.TestCase):
+    def test_existing_profile_defaults_on_and_option_is_passed_to_deploy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "settings.json"
+            config.write_text('{"model": "waffle"}')
+            with patch.object(app, "CFG", config):
+                self.assertIs(app.get_settings()["publish_odom_tf"], True)
+                self.assertIs(
+                    app.put_settings({"publish_odom_tf": False})["publish_odom_tf"],
+                    False,
+                )
+                self.assertIn(
+                    "PUBLISH_ODOM_TF=false", app.COMMANDS["deploy"][1](app.load())
+                )
+                with self.assertRaises(HTTPException):
+                    app.put_settings({"publish_odom_tf": "false"})
 
 
 class FirmwareDeviceTest(unittest.TestCase):

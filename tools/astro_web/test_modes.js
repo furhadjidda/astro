@@ -106,6 +106,54 @@ test("selected map preview and saved log download use encoded paths", async () =
     const link = element("modeLogs").children[0].children[0];
     assert.equal(link.href, "/api/modes/logs/test.log");
     assert.equal(link.download, "test.log");
+    const rtabmapLink = element("rtabmapLogs").children[0].children[0];
+    assert.equal(rtabmapLink.href, "/api/modes/logs/test.log");
+    assert.equal(rtabmapLink.download, "test.log");
+});
+
+test("RTAB-Map starts with session settings and stops only its own mode", async () => {
+    const {context, calls, element} = setup();
+    element("rtabmapBox").value = "jazzy";
+    element("rtabmapSession").value = "lab";
+    element("rtabmapCamera").value = "d455";
+    element("rtabmapOdometry").value = "wheel";
+    element("rtabmapTransport").value = "compressed";
+    await context.startRtabmap();
+    const body = calls.find(([url]) => url === "/api/modes/start")[1].body;
+    assert.equal(body.mode, "rtabmap");
+    assert.equal(body.session, "lab");
+    assert.equal(body.camera_profile, "d455");
+    assert.equal(body.odometry_mode, "wheel");
+    assert.equal(body.image_transport, "compressed");
+    assert.equal(body.parameters, undefined);
+    await context.stopRtabmap();
+    assert.ok(calls.some(([url]) => url === "/api/modes/rtabmap/stop"));
+});
+
+test("RTAB-Map session snapshot and output share the workstation mode lock", () => {
+    const {context, element} = setup();
+    context.renderWorkstationMode({
+        state: "running", mode: "rtabmap", log_name: "run.log",
+        log: "<b>mapping</b>",
+        snapshot: {
+            model: "waffle", namespace: "robot1", domain_id: 10,
+            distrobox: "jazzy", session: "lab", camera_profile: "d455",
+            odometry_mode: "wheel", database_path: "/maps/lab.db",
+            image_transport: "compressed",
+        },
+    });
+    assert.equal(element("modeStartMap").disabled, true);
+    assert.equal(element("modeStop").disabled, true);
+    assert.equal(element("rtabmapStart").disabled, true);
+    assert.equal(element("rtabmapStop").disabled, false);
+    assert.equal(element("rtabmapSettings").disabled, true);
+    assert.equal(element("rtabmapSession").value, "lab");
+    assert.equal(element("rtabmapTransport").value, "compressed");
+    assert.equal(element("rtabmapLog").textContent, "<b>mapping</b>");
+    assert.match(element("rtabmapDatabase").textContent, /\/maps\/lab.db/);
+    context.renderWorkstationMode({state: "running", mode: "navigate"});
+    assert.equal(element("rtabmapStop").disabled, true);
+    assert.equal(element("rtabmapLog").textContent, "");
 });
 
 test("map names are inserted as text and no map is selected automatically", async () => {

@@ -167,6 +167,45 @@ a harmless child process. Container failure, forced termination, communication
 loss, power loss or a failed motor write can defeat software shutdown. Verify
 the robot is stopped independently. See the [driver safety notes](../../ros2/src/astro_dynamixel_odomtery/README.md#command-loss-and-encoder-failures).
 
+### RTAB-Map RGB-D tab
+
+The **RTAB-Map** tab starts and stops the workstation RGB-D launch using the
+same saved robot namespace, ROS domain and single-mode lock as **Modes**. It
+does not start or deploy robot bringup. Install `ros-jazzy-rtabmap-ros` in the
+selected Jazzy Distrobox, build the workspace, and start the robot's RGB-D
+camera and verified odometry first; see the [SLAM guide](../../docs/slam.md).
+
+Select the Distrobox, camera profile (`D455` or OAK-D Lite), odometry source,
+image transport and a session name, then select **Start RTAB-Map**. Wheel odometry is the
+default; before selecting visual odometry, ensure it will not compete with an
+existing odometry TF publisher. The **Publish robot odometry TF** deployment
+setting defaults on; saving it does not change the running robot, and deploying
+it off leaves no odometry TF until another source publishes one. Stop visual
+odometry before restoring wheel TF. Follow the
+[switching procedure](../../docs/slam.md#switch-odometry-tf-ownership).
+Stop other map-to-odom broadcasters and verify
+registered depth, camera mount TF, timestamps, QoS and bandwidth on the robot.
+The launch and hardware integration remain experimental.
+
+Image transport defaults to **Raw**. To reduce network traffic, select
+**Compressed RGB + depth** after installing `ros-jazzy-compressed-image-transport`
+and `ros-jazzy-compressed-depth-image-transport` in the selected Distrobox.
+The robot must publish the selected RGB topic's `/compressed` and registered
+depth topic's `/compressedDepth` streams. Compression adds encoding work on the
+robot and decoding work on the workstation; measure bandwidth, CPU, timing and
+mapping quality rather than assuming improvement. Missing plugins or streams
+are not replaced with raw data. Check the mode output if images do not arrive.
+
+The database path is
+`~/.local/share/astro/rtabmap/<namespace>/<session>.db` on the workstation
+and is shown in the tab. Reusing the same name reopens and modifies the same
+database; choose a different name for a separate session. The console does
+not delete existing databases. RTAB-Map output is displayed in the tab and
+automatically saved to the shared `mode_logs` directory described above; use
+**Saved mode logs** there to download it. Stop the mode for the complete log.
+“Running” means only that the launch process started, not that mapping or
+camera input is healthy.
+
 ### 1. Configure the target
 
 ![Deploy page showing the grouped deployment profile and console version](docs/images/deploy-current.png)
@@ -233,10 +272,14 @@ other users. Check their Git status and permissions, and protect them before
 sharing the checkout. Never share or commit either file.
 
 To deploy with a RealSense D455 on either Burger or Waffle, select
-**Enable RealSense D455** under **RealSense camera**, then **Build & deploy**.
+**Enable RealSense D455** under **RealSense camera** and choose
+**RealSense camera mode**: `rgb` for the existing RGB-only feed or `rgbd`
+for RGB and depth aligned to color. Then select **Build & deploy**.
 It defaults off for new and existing profiles and passes `ENABLE_REALSENSE`
-through both normal and firmware deployments. The existing camera setup
-publishes RGB at 640x480/15 FPS; depth and IMU are disabled.
+and `REALSENSE_CAMERA_MODE` through both normal and firmware deployments.
+The mode defaults to `rgb` for existing profiles. The camera profile is
+424x240/15 FPS color and 480x270/15 FPS depth; the IMU remains disabled. RGB-D alignment, mount TF, rates,
+and network performance still require validation on the actual robot.
 OAK-D remains independent; uncheck **Enable OAK-D** for a D455-only robot.
 Changing camera options requires deployment; restarting alone does not apply them.
 

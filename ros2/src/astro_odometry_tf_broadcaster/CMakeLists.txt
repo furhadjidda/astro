@@ -23,5 +23,11 @@ install(TARGETS
   DESTINATION lib/${PROJECT_NAME}
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  find_package(tf2_msgs REQUIRED)
+  ament_add_gtest(odometry_tf_switch test/test_odometry_tf_switch.cpp)
+  ament_target_dependencies(odometry_tf_switch geometry_msgs tf2 tf2_ros tf2_msgs nav_msgs rclcpp)
+endif()
 
 ament_package()

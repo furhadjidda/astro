@@ -93,12 +93,18 @@ def supervise(command, lock_path, stop_command=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("map", "map_imu", "navigate"))
+    parser.add_argument("mode", choices=("map", "map_imu", "navigate", "rtabmap"))
     parser.add_argument("namespace")
     parser.add_argument("model", choices=("burger", "waffle"))
     parser.add_argument("lock")
     parser.add_argument("map", nargs="?")
     parser.add_argument("--parameters")
+    parser.add_argument("--camera-profile", choices=("oak", "d455"))
+    parser.add_argument("--odometry-mode", choices=("wheel", "rgbd"))
+    parser.add_argument(
+        "--image-transport", choices=("raw", "compressed"), default="raw"
+    )
+    parser.add_argument("--database-path")
     args = parser.parse_args()
     parameters = json.loads(args.parameters) if args.parameters else {}
     if args.mode == "navigate":
@@ -137,6 +143,21 @@ def main():
             "geometry_msgs/msg/Twist",
             "{}",
         ]
+    elif args.mode == "rtabmap":
+        if not (args.camera_profile and args.odometry_mode and args.database_path):
+            parser.error("rtabmap requires camera profile, odometry mode and database")
+        command = [
+            "ros2",
+            "launch",
+            "astro_slam",
+            "rtabmap_rgbd.launch.py",
+            f"robot_namespace:={args.namespace}",
+            f"camera_profile:={args.camera_profile}",
+            f"odometry_mode:={args.odometry_mode}",
+            f"image_transport:={args.image_transport}",
+            f"database_path:={args.database_path}",
+        ]
+        stop_command = None
     else:
         package, launch = (
             ("astro_slam", "astro_slam.launch.py")

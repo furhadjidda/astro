@@ -2,7 +2,12 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    GroupAction,
+    IncludeLaunchDescription,
+    LogInfo,
+)
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import (
     FrontendLaunchDescriptionSource,
@@ -100,12 +105,43 @@ def generate_launch_description():
 
     ld.add_action(
         DeclareLaunchArgument(
+            "publish_odom_tf",
+            default_value="true",
+            description="Publish robot odometry TF; disable only when another source owns it",
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
             "oak_camera_mode",
             default_value="rgb",
             choices=["rgb", "rgbd"],
             description="OAK-D Lite: RGB only, or RGB + stereo depth for SLAM",
         )
     )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "realsense_camera_mode",
+            default_value="rgb",
+            choices=["rgb", "rgbd"],
+            description="RealSense: RGB only, or aligned RGB + depth for SLAM",
+        )
+    )
+    for axis, unit in (
+        ("pos_x", "metres"),
+        ("pos_y", "metres"),
+        ("pos_z", "metres"),
+        ("roll", "radians"),
+        ("pitch", "radians"),
+        ("yaw", "radians"),
+    ):
+        ld.add_action(
+            DeclareLaunchArgument(
+                f"realsense_cam_{axis}",
+                default_value="0.0",
+                description=f"D455 mounting {axis} in {unit}; measure before use",
+                condition=IfCondition(LaunchConfiguration("enable_realsense")),
+            )
+        )
     oak_args = [
         ("oak_name", "oak", "OAK camera node and TF prefix"),
         (
@@ -234,7 +270,14 @@ def generate_launch_description():
     odometry_tf2_broadcaster = Node(
         package="astro_odometry_tf_broadcaster",
         executable="odometry_tf_broadcaster",
-        parameters=[{"frame_prefix": frame_prefix}],
+        parameters=[
+            {
+                "frame_prefix": frame_prefix,
+                "publish_odom_tf": ParameterValue(
+                    LaunchConfiguration("publish_odom_tf"), value_type=bool
+                ),
+            }
+        ],
         # The Dynamixel node broadcasts this TF itself.
         condition=UnlessCondition(LaunchConfiguration("enable_dynamixel")),
     )
@@ -282,6 +325,30 @@ def generate_launch_description():
             PythonExpression(["'", robot_namespace, "/camera_link'"]),
         ],
     )
+    base_link_to_realsense_link = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="realsense_mount_tf",
+        arguments=[
+            "--x",
+            LaunchConfiguration("realsense_cam_pos_x"),
+            "--y",
+            LaunchConfiguration("realsense_cam_pos_y"),
+            "--z",
+            LaunchConfiguration("realsense_cam_pos_z"),
+            "--roll",
+            LaunchConfiguration("realsense_cam_roll"),
+            "--pitch",
+            LaunchConfiguration("realsense_cam_pitch"),
+            "--yaw",
+            LaunchConfiguration("realsense_cam_yaw"),
+            "--frame-id",
+            PythonExpression(["'", robot_namespace, "/base_link'"]),
+            "--child-frame-id",
+            "camera_link",
+        ],
+        condition=is_enabled("enable_realsense"),
+    )
     astro_odom_publisher = Node(
         package="astro_dynamixel_odometry",
         executable="astro_ros_odometry",
@@ -291,7 +358,10 @@ def generate_launch_description():
             {
                 "enable_diagnostics": ParameterValue(
                     LaunchConfiguration("enable_diagnostics"), value_type=bool
-                )
+                ),
+                "publish_odom_tf": ParameterValue(
+                    LaunchConfiguration("publish_odom_tf"), value_type=bool
+                ),
             },
             PathJoinSubstitution(
                 [
@@ -358,13 +428,26 @@ def generate_launch_description():
     realsense_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(realsense_launch_file),
         launch_arguments={
+            "config_file": os.path.join(
+                get_package_share_directory("robot_bringup"),
+                "config",
+                "realsense.yaml",
+            ),
             "enable_gyro": "false",
             "enable_accel": "false",
-            "rgb_camera.color_profile": "640x480x15",
+            "rgb_camera.color_profile": "424x240x15",
             "initial_reset": "true",
             "rgb_camera.power_line_frequency": "1",
-            # "depth_module.depth_profile": "640x480x15",
-            "enable_depth": "false",
+            "depth_module.depth_profile": "480x270x15",
+            "enable_depth": PythonExpression(
+                ["'", LaunchConfiguration("realsense_camera_mode"), "' == 'rgbd'"]
+            ),
+            "enable_sync": PythonExpression(
+                ["'", LaunchConfiguration("realsense_camera_mode"), "' == 'rgbd'"]
+            ),
+            "align_depth.enable": PythonExpression(
+                ["'", LaunchConfiguration("realsense_camera_mode"), "' == 'rgbd'"]
+            ),
             "enable_infra1": "false",
             "enable_infra2": "false",
         }.items(),
@@ -458,6 +541,15 @@ def generate_launch_description():
                 base_link_to_imu_link,
                 base_link_to_laser_link,
                 base_link_to_camera_link,
+                LogInfo(
+                    msg=(
+                        "D455 mount defaults are unmeasured zeros, for stationary "
+                        "testing only; set the measured realsense_cam_* pose "
+                        "before navigation or mapping."
+                    ),
+                    condition=is_enabled("enable_realsense"),
+                ),
+                base_link_to_realsense_link,
                 astro_odom_publisher,
                 lidar_node,
                 robot_state_publisher,

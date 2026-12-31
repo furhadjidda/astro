@@ -77,6 +77,7 @@ class RobotModelTest(unittest.TestCase):
                 DeclareLaunchArgument=Action,
                 GroupAction=Action,
                 IncludeLaunchDescription=Action,
+                LogInfo=Action,
             ),
             "launch_ros": module("launch_ros"),
             "launch_ros.actions": module(
@@ -256,15 +257,56 @@ class RobotModelTest(unittest.TestCase):
         )
         namespace_action = group.kwargs["actions"][0]
         self.assertEqual(namespace_action.args[0].perform({}), "robot2")
-        static_frames = [
-            [frame.perform({}) for frame in action.kwargs["arguments"][-2:]]
-            for action in group.kwargs["actions"]
-            if action.kwargs.get("package") == "tf2_ros"
-        ]
+        static_frames = []
+        for action in group.kwargs["actions"]:
+            if action.kwargs.get("package") != "tf2_ros":
+                continue
+            arguments = action.kwargs["arguments"]
+            if "--frame-id" in arguments:
+                frames = [
+                    arguments[arguments.index("--frame-id") + 1],
+                    arguments[arguments.index("--child-frame-id") + 1],
+                ]
+            else:
+                frames = arguments[-2:]
+            static_frames.append(
+                [
+                    frame.perform({}) if isinstance(frame, Action) else frame
+                    for frame in frames
+                ]
+            )
         self.assertIn(["robot2/base_link", "robot2/laser"], static_frames)
+        self.assertIn(["robot2/base_link", "camera_link"], static_frames)
         # The URDF and odometry own these parents; a second one breaks the TF tree.
         for _, child in static_frames:
             self.assertNotIn(child, ("robot2/base_link", "robot2/base_footprint"))
+
+    def test_bringup_forwards_odom_tf_switch_to_both_odom_sources(self):
+        with patch.dict(os.environ, {}, clear=True), patch(
+            "os.path.exists", return_value=True
+        ):
+            description = self.load_launch(
+                DESCRIPTION_LAUNCHES[0]
+            ).generate_launch_description()
+        actions = self.actions(description)
+        argument = next(
+            action
+            for action in actions
+            if action.args and action.args[0] == "publish_odom_tf"
+        )
+        self.assertEqual(argument.kwargs["default_value"], "true")
+        for package in ("astro_dynamixel_odometry", "astro_odometry_tf_broadcaster"):
+            node = next(
+                action for action in actions if action.kwargs.get("package") == package
+            )
+            parameters = node.kwargs["parameters"]
+            tf_parameter = next(
+                item["publish_odom_tf"]
+                for item in parameters
+                if isinstance(item, dict) and "publish_odom_tf" in item
+            )
+            self.assertEqual(tf_parameter.kwargs["value_type"], bool)
+            self.assertEqual(tf_parameter.args[0].args[0], "publish_odom_tf")
 
     def test_slam_launches_share_robot_namespace_and_lua_frame_prefix(self):
         """Check both SLAM launchers namespace nodes and Cartographer frames."""
@@ -545,6 +587,7 @@ class PiMicroRosTest(unittest.TestCase):
             self.skipTest("Docker Compose plugin required")
         env = os.environ.copy()
         env.pop("ENABLE_REALSENSE", None)
+        env.pop("REALSENSE_CAMERA_MODE", None)
         for model in ("burger", "waffle"):
             for enabled in (None, "false", "true"):
                 for oak in ("false", "true"):
@@ -578,6 +621,80 @@ class PiMicroRosTest(unittest.TestCase):
                             service["command"],
                         )
                         self.assertIn(f"enable_oak:={oak}", service["command"])
+                        self.assertIn("realsense_camera_mode:=rgb", service["command"])
+        config = subprocess.run(
+            ["docker", "compose", "-f", str(ROS2 / "docker-compose.yml"), "config"],
+            env={**env, "REALSENSE_CAMERA_MODE": "rgbd"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn(
+            "realsense_camera_mode:=rgbd",
+            yaml.safe_load(config.stdout)["services"]["ros"]["command"],
+        )
+
+    @unittest.skipUnless(shutil.which("docker"), "Docker Compose required")
+    def test_compose_odom_tf_setting_defaults_on_and_can_be_disabled(self):
+        if subprocess.run(
+            ["docker", "compose", "version"], capture_output=True
+        ).returncode:
+            self.skipTest("Docker Compose plugin required")
+        env = os.environ.copy()
+        env.pop("PUBLISH_ODOM_TF", None)
+        for value in (None, "false"):
+            settings = {**env}
+            if value is not None:
+                settings["PUBLISH_ODOM_TF"] = value
+            config = subprocess.run(
+                ["docker", "compose", "-f", str(ROS2 / "docker-compose.yml"), "config"],
+                env=settings,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            command = yaml.safe_load(config.stdout)["services"]["ros"]["command"]
+            self.assertIn(f"publish_odom_tf:={value or 'true'}", command)
+
+    @unittest.skipUnless(shutil.which("make"), "make required")
+    def test_make_forwards_and_validates_odom_tf_setting(self):
+        for target in (
+            "deploy",
+            "logs",
+            "overlay-init",
+            "overlay-deploy",
+            "overlay-reset",
+        ):
+            command = subprocess.run(
+                [
+                    "make",
+                    "-C",
+                    str(ROS2),
+                    "-n",
+                    target,
+                    "PI=pi.local",
+                    "PUBLISH_ODOM_TF=false",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertRegex(command.stdout, r"""PUBLISH_ODOM_TF=['"]false['"]""")
+        invalid = subprocess.run(
+            [
+                "make",
+                "-C",
+                str(ROS2),
+                "-n",
+                "logs",
+                "PI=pi.local",
+                "PUBLISH_ODOM_TF=no",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("PUBLISH_ODOM_TF must be true or false", invalid.stderr)
 
     @unittest.skipUnless(shutil.which("make"), "make required")
     def test_realsense_make_forwarding_and_validation(self):
@@ -587,6 +704,7 @@ class PiMicroRosTest(unittest.TestCase):
         """
         env = os.environ.copy()
         env.pop("ENABLE_REALSENSE", None)
+        env.pop("REALSENSE_CAMERA_MODE", None)
         with tempfile.TemporaryDirectory() as directory:
             venv = Path(directory)
             (venv / "bin").mkdir()
@@ -636,6 +754,22 @@ class PiMicroRosTest(unittest.TestCase):
                                 f"ENABLE_REALSENSE={quote}{enabled or 'false'}{quote}",
                                 result.stdout,
                             )
+                            self.assertIn(
+                                f"REALSENSE_CAMERA_MODE={quote}rgb{quote}",
+                                result.stdout,
+                            )
+                            args.append("REALSENSE_CAMERA_MODE=rgbd")
+                            selected = subprocess.run(
+                                args,
+                                env=env,
+                                capture_output=True,
+                                text=True,
+                                check=True,
+                            )
+                            self.assertIn(
+                                f"REALSENSE_CAMERA_MODE={quote}rgbd{quote}",
+                                selected.stdout,
+                            )
         invalid = subprocess.run(
             [
                 "make",
@@ -652,6 +786,22 @@ class PiMicroRosTest(unittest.TestCase):
         )
         self.assertNotEqual(invalid.returncode, 0)
         self.assertIn("ENABLE_REALSENSE must be true or false", invalid.stderr)
+        invalid_mode = subprocess.run(
+            [
+                "make",
+                "-C",
+                str(ROS2),
+                "-n",
+                "deploy",
+                "PI=pi.local",
+                "REALSENSE_CAMERA_MODE=invalid",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(invalid_mode.returncode, 0)
+        self.assertIn("REALSENSE_CAMERA_MODE must be rgb or rgbd", invalid_mode.stderr)
 
     @unittest.skipUnless(
         shutil.which("docker") and shutil.which("make"),
@@ -728,7 +878,7 @@ class PiMicroRosTest(unittest.TestCase):
                         docker = root / "docker"
                         docker.write_text(
                             "#!/bin/bash\n"
-                            'printf "%s %s %s\\n" "$ENABLE_REALSENSE" "$ASTRO_ROBOT_MODEL" "$*" >> "$DOCKER_LOG"\n'
+                            'printf "%s %s %s %s\\n" "$ENABLE_REALSENSE" "$REALSENSE_CAMERA_MODE" "$ASTRO_ROBOT_MODEL" "$*" >> "$DOCKER_LOG"\n'
                             'case "$*" in\n'
                             '  "image inspect "*|"inspect "*) echo expected-image ;;\n'
                             "  *--check) echo test-build ;;\n"
@@ -752,6 +902,7 @@ class PiMicroRosTest(unittest.TestCase):
                                 "robot1",
                                 "false",
                                 enabled,
+                                "rgbd",
                             ]
                         else:
                             args = [
@@ -770,6 +921,7 @@ class PiMicroRosTest(unittest.TestCase):
                                 "robot1",
                                 "false",
                                 enabled,
+                                "rgbd",
                             ]
                         env = {
                             **os.environ,
@@ -777,6 +929,7 @@ class PiMicroRosTest(unittest.TestCase):
                             "PATH": f"{root}:{os.environ['PATH']}",
                             "DOCKER_LOG": str(root / "docker.log"),
                             "ENABLE_REALSENSE": "not-the-selected-value",
+                            "REALSENSE_CAMERA_MODE": "not-the-selected-mode",
                         }
                         subprocess.run(
                             ["bash", str(ROS2 / "scripts" / script), *args],
@@ -789,7 +942,7 @@ class PiMicroRosTest(unittest.TestCase):
                         startup = [call for call in calls if " up -d" in call]
                         self.assertEqual(len(startup), 1)
                         self.assertTrue(
-                            startup[0].startswith(f"{enabled} {model} compose ")
+                            startup[0].startswith(f"{enabled} rgbd {model} compose ")
                         )
 
 

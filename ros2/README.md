@@ -34,6 +34,13 @@ and ARM64 flasher image, transfers both images to the Pi, stops the existing
 ROS service, flashes the board through the Pi USB device, starts ROS again,
 and checks the firmware build ID over micro-ROS.
 
+Robot odometry TF is enabled by default. `PUBLISH_ODOM_TF=false` on `make
+deploy` (including firmware deployment) disables it persistently in the
+deployed launch; this leaves no odometry TF without another publisher. The Web
+UI provides the same deployment setting. Before switching to visual odometry
+or restoring wheel TF, follow the
+[ownership procedure](../docs/slam.md#switch-odometry-tf-ownership).
+
 ## Host setup
 
 Run this guide's commands from `astro/ros2/` on the development host unless a
@@ -393,7 +400,7 @@ or service recreation. Existing overlay baselines must be reinitialized after
 changing Compose or these camera settings.
 
 The RealSense D455 is also disabled by default in Docker deployment. The image
-already includes its driver; enable the existing RGB feed (640x480 at 15 FPS,
+already includes its driver; enable the existing RGB feed (424x240 at 15 FPS,
 depth and IMU disabled) on either robot model:
 
 ```bash
@@ -402,12 +409,15 @@ make deploy PI=pi.local PI_USER=ubuntu ROBOT_MODEL=waffle ENABLE_REALSENSE=true
 ```
 
 `ENABLE_REALSENSE` works with `FLASH_FIRMWARE=1` and all overlay commands.
+To enable aligned depth as well, add `REALSENSE_CAMERA_MODE=rgbd` (the default
+is `rgb`). The mode is also forwarded with firmware and overlay deployments.
 It is independent of `ENABLE_OAK`: leave OAK disabled for a D455-only deployment,
 or enable both if both cameras are attached. Keep the flags consistent for
 overlay operations and reinitialize existing baselines with `make overlay-init`.
 Changing the checkbox or flag requires deployment, not just `make restart`.
 In the WebUI, select **Deploy > RealSense camera > Enable RealSense D455**,
-then **Build & deploy**.
+choose **RealSense camera mode**, then **Build & deploy**. Validate alignment,
+TF, and stream rates on the robot before using RGB-D for mapping.
 
 The image is built on the desktop and transferred to the Pi. The Pi does not
 compile ROS 2 source packages.

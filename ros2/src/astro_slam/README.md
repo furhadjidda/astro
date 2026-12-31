@@ -23,5 +23,14 @@ The package's `config/ekf.yaml` is a reference file only; this launch does not
 start `robot_localization`. The current SLAM input is a 2D laser scan, not the
 OAK-D RGBD point cloud.
 
+The opt-in `rtabmap_rgbd.launch.py` starts workstation RTAB-Map for OAK-D Lite
+or D455 RGB-D mapping. Install `ros-jazzy-rtabmap-ros` on the workstation first;
+it is intentionally not added to the robot image. The camera profile topics
+and registration/TF requirements must be verified against the actual hardware
+before use. Optional `image_transport:=compressed` also requires the
+workstation's compressed RGB and compressed depth transport plugins and
+matching robot publishers.
+
 See the [SLAM guide](../../../docs/slam.md) for topic/frame requirements,
-launch arguments, checks, and the laser-only `astro_cartographer` alternative.
+launch arguments, persistent database behavior, validation, and the laser-only
+`astro_cartographer` alternative.

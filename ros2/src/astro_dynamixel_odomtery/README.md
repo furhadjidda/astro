@@ -29,6 +29,7 @@ Controls two Dynamixel servos (left ID=1, right ID=2) via the Dynamixel SDK over
 | `wheels.separation` | `0.287` | Distance between wheels in meters |
 | `wheels.radius` | `0.033` | Wheel radius in meters |
 | `cmd_vel_timeout` | `0.5` | Seconds without a velocity command before requesting a motor stop |
+| `publish_odom_tf` | `true` | Publish odom-to-footprint TF; can be changed at runtime |
 | `enable_diagnostics` | `true` | Poll and publish motor diagnostics |
 | `diagnostics.temperature_warn_c` | `-1.0` | Temperature warning threshold; `-1` disables |
 | `diagnostics.load_warn_percent` | `-1.0` | Absolute reported-load warning threshold; `-1` disables |
@@ -37,6 +38,11 @@ Wheel geometry and the command timeout are set at startup and must be finite and
 separation of 0.160 m for Burger and 0.287 m for Waffle and Waffle Pi;
 all three use a 0.033 m radius. The values affect both wheel commands and
 encoder odometry. Override them for a custom or calibrated design.
+
+Disabling `publish_odom_tf` leaves encoder odometry messages, motor control,
+and the command watchdog active. Another source must publish the transform.
+Stop that source before restoring wheel TF; see the
+[switching procedure](../../../docs/slam.md#switch-odometry-tf-ownership).
 
 For example, run the node directly with the installed Burger configuration:
 

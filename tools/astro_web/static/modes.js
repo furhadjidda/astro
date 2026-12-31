@@ -4,6 +4,7 @@ let workstationState = {state: "idle"};
 let workstationParametersReady = false;
 let workstationParameterModel = null;
 let workstationShownSession = null;
+let rtabmapShownSession = null;
 const workstationParameterKeys = [
     "linear_speed", "angular_speed", "linear_accel", "angular_accel",
     "progress_distance", "progress_time", "goal_distance", "goal_angle",
@@ -52,7 +53,18 @@ function renderWorkstationMode(state) {
     $("modeStartMap").disabled = workstationBusy || active || !workstationParametersReady;
     $("modeStartNav").disabled = workstationBusy || active || !workstationParametersReady;
     $("modeSave").disabled = workstationBusy || !mapping;
-    $("modeStop").disabled = workstationBusy || !active || state.state === "stopping";
+    $("modeStop").disabled = workstationBusy || !active || state.state === "stopping" || state.mode === "rtabmap";
+    $("rtabmapStart").disabled = workstationBusy || active;
+    $("rtabmapStop").disabled = workstationBusy || !active || state.state === "stopping" || state.mode !== "rtabmap";
+    $("rtabmapSettings").disabled = workstationBusy || active;
+    if (active && state.mode === "rtabmap" && state.snapshot && rtabmapShownSession !== state.log_name) {
+        $("rtabmapBox").value = state.snapshot.distrobox;
+        $("rtabmapSession").value = state.snapshot.session;
+        $("rtabmapCamera").value = state.snapshot.camera_profile;
+        $("rtabmapOdometry").value = state.snapshot.odometry_mode;
+        $("rtabmapTransport").value = state.snapshot.image_transport || "raw";
+        rtabmapShownSession = state.log_name;
+    }
     $("modeParameters").disabled = workstationBusy || active || !workstationParametersReady;
     $("modeSaveParameters").disabled = workstationBusy || active || !workstationParametersReady;
     $("modeReloadParameters").disabled = workstationBusy || active;
@@ -60,6 +72,7 @@ function renderWorkstationMode(state) {
         ? ` · ${state.snapshot.namespace} · domain ${state.snapshot.domain_id} · ${state.snapshot.model}`
         : "";
     $("modeStatus").textContent = `${state.state}${state.mode ? " · " + state.mode : ""}${target}${state.warning ? " · " + state.warning : ""}`;
+    $("rtabmapStatus").textContent = $("modeStatus").textContent;
     const log = $("modeLog");
     const follow = log.scrollHeight - log.scrollTop - log.clientHeight <= 2;
     log.textContent = state.log || "";
@@ -67,6 +80,15 @@ function renderWorkstationMode(state) {
     $("modeLogMessage").textContent = state.log_name
         ? `Session log: ${state.log_name}. The console shows only the most recent output.`
         : "Each mode session is automatically saved on this workstation.";
+    const rtabmapLog = $("rtabmapLog");
+    const rtabmapFollow = rtabmapLog.scrollHeight - rtabmapLog.scrollTop - rtabmapLog.clientHeight <= 2;
+    rtabmapLog.textContent = state.mode === "rtabmap" ? state.log || "" : "";
+    if (rtabmapFollow) rtabmapLog.scrollTop = rtabmapLog.scrollHeight;
+    $("rtabmapLogMessage").textContent = state.mode === "rtabmap" && state.log_name
+        ? `Session log: ${state.log_name}. The console shows only the most recent output.`
+        : "Session output is automatically saved on this workstation.";
+    $("rtabmapDatabase").textContent = state.mode === "rtabmap" && state.snapshot?.database_path
+        ? `Database: ${state.snapshot.database_path}` : "";
     if (wasActive && !active) refreshWorkstationLogs();
 }
 
@@ -75,8 +97,19 @@ async function pollWorkstationMode() {
         renderWorkstationMode(await api("/api/modes"));
     } catch (error) {
         $("modeStatus").textContent = `Status unavailable: ${error.message}`;
+        $("rtabmapStatus").textContent = `Status unavailable: ${error.message}`;
+        $("rtabmapStart").disabled = true;
+        $("rtabmapStop").disabled = true;
     } finally {
         workstationPoll = setTimeout(pollWorkstationMode, 1000);
+    }
+}
+
+function openRtabmap() {
+    refreshWorkstationLogs();
+    if (!workstationPoll) {
+        workstationPoll = true;
+        pollWorkstationMode();
     }
 }
 
@@ -141,22 +174,26 @@ function workstationPreviewFailed() {
 
 async function refreshWorkstationLogs() {
     try {
-        const logs = await api("/api/modes/logs"), list = $("modeLogs");
-        list.replaceChildren();
-        for (const log of logs) {
-            const row = document.createElement("p"), link = document.createElement("a");
-            link.textContent = `${log.name} (${log.bytes} bytes)`;
-            link.href = `/api/modes/logs/${encodeURIComponent(log.name)}`;
-            link.download = log.name;
-            link.style.color = "var(--accent)";
-            row.append(link);
-            list.append(row);
+        const logs = await api("/api/modes/logs");
+        for (const prefix of ["mode", "rtabmap"]) {
+            const list = $(`${prefix}Logs`);
+            list.replaceChildren();
+            for (const log of logs) {
+                const row = document.createElement("p"), link = document.createElement("a");
+                link.textContent = `${log.name} (${log.bytes} bytes)`;
+                link.href = `/api/modes/logs/${encodeURIComponent(log.name)}`;
+                link.download = log.name;
+                link.style.color = "var(--accent)";
+                row.append(link);
+                list.append(row);
+            }
+            $(`${prefix}LogsStatus`).textContent = logs.length
+                ? "Newest 100 logs shown. An active session's download may be incomplete."
+                : "No saved mode logs yet.";
         }
-        $("modeLogsStatus").textContent = logs.length
-            ? "Newest 100 logs shown. An active session's download may be incomplete."
-            : "No saved mode logs yet.";
     } catch (error) {
         $("modeLogsStatus").textContent = `Could not load mode logs: ${error.message}`;
+        $("rtabmapLogsStatus").textContent = `Could not load mode logs: ${error.message}`;
     }
 }
 
@@ -183,15 +220,15 @@ async function refreshWorkstationMaps() {
     }
 }
 
-async function workstationAction(action) {
+async function workstationAction(action, messageId = "modeMessage") {
     workstationBusy = true;
     renderWorkstationMode(workstationState);
-    $("modeMessage").textContent = "";
+    $(messageId).textContent = "";
     try {
         await action();
         renderWorkstationMode(await api("/api/modes"));
     } catch (error) {
-        $("modeMessage").textContent = error.message;
+        $(messageId).textContent = error.message;
     } finally {
         workstationBusy = false;
         renderWorkstationMode(workstationState);
@@ -214,6 +251,24 @@ async function startWorkstationMode(mode) {
 
 async function stopWorkstationMode() {
     await workstationAction(() => api("/api/modes/stop", {method: "POST"}));
+}
+
+async function startRtabmap() {
+    await workstationAction(() => api("/api/modes/start", J("POST", {
+        mode: "rtabmap",
+        distrobox: $("rtabmapBox").value,
+        session: $("rtabmapSession").value,
+        camera_profile: $("rtabmapCamera").value,
+        odometry_mode: $("rtabmapOdometry").value,
+        image_transport: $("rtabmapTransport").value,
+    })), "rtabmapMessage");
+}
+
+async function stopRtabmap() {
+    await workstationAction(
+        () => api("/api/modes/rtabmap/stop", {method: "POST"}),
+        "rtabmapMessage"
+    );
 }
 
 async function saveWorkstationMap() {

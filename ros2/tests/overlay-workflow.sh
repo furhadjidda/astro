@@ -73,7 +73,8 @@ case "$1" in
     if [[ " $* " == *" ps -aq ros "* ]]; then
       printf '123456789abc\n'
     else
-      printf '%s %s %s %s %s %s\n' "${ASTRO_ROBOT_MODEL:-unset}" "${ENABLE_OAK:-unset}" "${OAK_CAMERA_MODE:-unset}" "${ENABLE_FOXGLOVE:-unset}" "${ASTRO_ROBOT_NAMESPACE:-unset}" "$*" >> "$MOCK_COMPOSE"
+      printf '%s %s %s %s %s %s %s\n' "${ASTRO_ROBOT_MODEL:-unset}" "${ENABLE_OAK:-unset}" "${OAK_CAMERA_MODE:-unset}" "${ENABLE_FOXGLOVE:-unset}" "${ASTRO_ROBOT_NAMESPACE:-unset}" "${REALSENSE_CAMERA_MODE:-unset}" "$*" >> "$MOCK_COMPOSE"
+      printf '%s\n' "${PUBLISH_ODOM_TF:-unset}" >> "$MOCK_ODOM_TF"
     fi
     ;;
   *) echo "Unexpected Docker invocation: $*" >&2; exit 1 ;;
@@ -84,6 +85,7 @@ mkdir -p "$scratch/payload"
 printf 'overlay\n' > "$scratch/payload/local_setup.bash"
 export MOCK_REMOTE="$scratch/remote" MOCK_PAYLOAD="$scratch/payload"
 export MOCK_BUILDS="$scratch/builds" MOCK_COMPOSE="$scratch/compose"
+export MOCK_ODOM_TF="$scratch/odom-tf"
 export PATH="$scratch/bin:$PATH"
 
 cd "$scratch/work"
@@ -100,15 +102,50 @@ if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true
   echo "Mismatched Foxglove setting was not rejected." >&2
   exit 1
 fi
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true REALSENSE_CAMERA_MODE=rgbd PACKAGE=demo; then
+  echo "Mismatched RealSense mode was not rejected." >&2
+  exit 1
+fi
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PUBLISH_ODOM_TF=false PACKAGE=demo; then
+  echo "Mismatched odometry TF setting was not rejected." >&2
+  exit 1
+fi
 make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo
 make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=another
-[[ -z "$(grep -v '^burger true rgbd true robot1 ' "$MOCK_COMPOSE")" ]]
+[[ -z "$(grep -v '^burger true rgbd true robot1 rgb ' "$MOCK_COMPOSE")" ]]
 [[ "$(tail -n 1 "$MOCK_BUILDS")" == "another demo" ]]
 [[ -f "$MOCK_REMOTE/astro-robot/docker-compose.overlay.yml" ]]
 "$real_docker" compose -f "$MOCK_REMOTE/astro-robot/docker-compose.yml" \
   -f "$MOCK_REMOTE/astro-robot/docker-compose.overlay.yml" config -q
 baseline="$(<.overlay/current)"
 [[ "$(<"$baseline/packages")" == $'another\ndemo' ]]
+rm "$baseline/publish-odom-tf"
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo; then
+  echo "Missing odometry TF setting in a new baseline was not rejected." >&2
+  exit 1
+fi
+printf '%s\n' true > "$baseline/publish-odom-tf"
+# A baseline created before the switch has no saved setting and implies true.
+cp "$baseline/context/docker-compose.yml" "$scratch/new-compose.yml"
+sed -i 's/"publish_odom_tf:=${PUBLISH_ODOM_TF:-true}", //g' "$baseline/context/docker-compose.yml"
+cp "$baseline/context/docker-compose.yml" "$MOCK_REMOTE/astro-robot/docker-compose.yml"
+cp "$baseline/context/docker-compose.yml" docker-compose.yml
+rm "$baseline/publish-odom-tf"
+make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PUBLISH_ODOM_TF=false PACKAGE=demo; then
+  echo "Old baseline incorrectly accepted disabled odometry TF." >&2
+  exit 1
+fi
+cp "$scratch/new-compose.yml" "$baseline/context/docker-compose.yml"
+cp "$scratch/new-compose.yml" "$MOCK_REMOTE/astro-robot/docker-compose.yml"
+cp "$scratch/new-compose.yml" docker-compose.yml
+printf '%s\n' true > "$baseline/publish-odom-tf"
+rm "$baseline/realsense-camera-mode"
+if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo; then
+  echo "Missing RealSense mode in a new baseline was not rejected." >&2
+  exit 1
+fi
+printf '%s\n' rgb > "$baseline/realsense-camera-mode"
 printf '# changed\n' >> "$scratch/config/udev/rplidar.rules"
 if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true PACKAGE=demo; then
   echo "Changed udev rules were not rejected." >&2
@@ -139,6 +176,10 @@ if make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true
   exit 1
 fi
 make overlay-reset PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true
-[[ "$(tail -n 1 "$MOCK_COMPOSE")" == "burger true rgbd true robot1 "* ]]
+[[ "$(tail -n 1 "$MOCK_COMPOSE")" == "burger true rgbd true robot1 rgb "* ]]
 [[ ! -s "$baseline/packages" ]]
+make overlay-init PI=pi.local PI_USER=pi ROBOT_MODEL=waffle ENABLE_REALSENSE=true REALSENSE_CAMERA_MODE=rgbd PUBLISH_ODOM_TF=false
+make overlay-deploy PI=pi.local PI_USER=pi ROBOT_MODEL=waffle ENABLE_REALSENSE=true REALSENSE_CAMERA_MODE=rgbd PUBLISH_ODOM_TF=false PACKAGE=demo
+[[ "$(tail -n 1 "$MOCK_COMPOSE")" == "waffle false rgb false robot1 rgbd "* ]]
+[[ "$(tail -n 1 "$MOCK_ODOM_TF")" == false ]]
 echo "Overlay workflow mock test passed."

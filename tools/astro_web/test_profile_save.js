@@ -81,13 +81,15 @@ test("legacy visualization controls are not included in the deployment form", ()
     assert.doesNotMatch(html, /section id="video"|api\/video\//);
 });
 
-test("the RealSense checkbox is included in the saved profile", () => {
+test("the RealSense checkbox and mode are included in the saved profile", () => {
     const elements = {};
     const context = {$: id => elements[id] ||= {value: "", checked: false}};
     vm.runInNewContext(`${fields} ${read}; globalThis.readProfile=readS;`, context);
     assert.equal(context.readProfile().realsense, false);
     elements.s_realsense.checked = true;
+    elements.s_realsense_mode.value = "rgbd";
     assert.equal(context.readProfile().realsense, true);
+    assert.equal(context.readProfile().realsense_mode, "rgbd");
 });
 
 test("the robot model selects its namespace default without replacing a custom namespace", () => {
@@ -106,18 +108,20 @@ test("deployment fields are grouped without losing profile values", () => {
     assert.equal(new Set(keys).size, keys.length);
     assert.deepEqual([...keys].sort(), [
         "domain_id", "firmware_device", "flash",
-        "host", "lidar", "model", "namespace", "oak", "oak_mode",
-        "realsense", "transport", "udp_port", "user",
+        "host", "lidar", "model", "namespace", "oak", "oak_mode", "publish_odom_tf",
+        "realsense", "realsense_mode", "transport", "udp_port", "user",
     ].sort());
     assert.doesNotMatch(html, /Paths and build/);
     const byTitle = Object.fromEntries(context.groups.map(group => [group.title, group.fields.map(field => field[0])]));
     assert.deepEqual([...byTitle["OAK-D camera"]], ["oak", "oak_mode"]);
-    assert.deepEqual([...byTitle["RealSense camera"]], ["realsense"]);
+    assert.deepEqual([...byTitle["RealSense camera"]], ["realsense", "realsense_mode"]);
+    assert.deepEqual([...byTitle["Odometry TF"]], ["publish_odom_tf"]);
     assert.deepEqual([...byTitle["micro-ROS"]], ["transport", "udp_port", "domain_id"]);
     elements.s_udp_port = {value: "9999"};
     const profile = context.readProfile();
     assert.equal(profile.udp_port, 9999);
     assert.equal(profile.oak, true);
+    assert.equal(profile.publish_odom_tf, true);
     assert.equal(profile.oak_mode, "custom");
     assert.equal(profile.host, "custom");
 });

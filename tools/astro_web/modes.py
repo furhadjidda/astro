@@ -209,7 +209,7 @@ class ModeManager:
             ):
                 raise HTTPException(409, "a workstation mode is already active")
             mode = body.get("mode")
-            if mode not in ("map", "map_imu", "navigate"):
+            if mode not in ("map", "map_imu", "navigate", "rtabmap"):
                 raise HTTPException(400, "invalid mode")
             namespace, model, domain = (
                 settings.get("namespace"),
@@ -232,21 +232,56 @@ class ModeManager:
             if not isinstance(box, str) or not BOX.fullmatch(box):
                 raise HTTPException(400, "invalid Distrobox name")
             selected_map = None
+            rtabmap_options = None
             if mode == "navigate":
                 if body.get("bench_ack") is not True:
                     raise HTTPException(400, "confirm wheels-lifted bench testing")
                 selected_map = map_yaml(body.get("map"))
+            if mode == "rtabmap":
+                session = body.get("session")
+                if not isinstance(session, str) or not NAME.fullmatch(session):
+                    raise HTTPException(
+                        400,
+                        "session name must start with a letter or digit and use "
+                        "at most 64 letters, digits, _ or -",
+                    )
+                camera = body.get("camera_profile")
+                if camera not in ("oak", "d455"):
+                    raise HTTPException(400, "invalid RTAB-Map camera profile")
+                odometry = body.get("odometry_mode")
+                if odometry not in ("wheel", "rgbd"):
+                    raise HTTPException(400, "invalid RTAB-Map odometry mode")
+                image_transport = body.get("image_transport", "raw")
+                if image_transport not in ("raw", "compressed"):
+                    raise HTTPException(400, "invalid RTAB-Map image transport")
+                database_dir = DATA / "rtabmap" / namespace
+                database_path = database_dir / f"{session}.db"
+                if (
+                    (DATA / "rtabmap").is_symlink()
+                    or database_dir.is_symlink()
+                    or database_path.is_symlink()
+                ):
+                    raise HTTPException(400, "RTAB-Map database path is a symlink")
+                rtabmap_options = {
+                    "session": session,
+                    "camera_profile": camera,
+                    "odometry_mode": odometry,
+                    "image_transport": image_transport,
+                    "database_path": str(database_path),
+                }
             if not (ROOT / "ros2" / "install" / "setup.bash").is_file():
                 raise HTTPException(
                     400, "build the Jazzy workspace before starting a mode"
                 )
-            parameters = (
-                mode_parameters.save(
-                    DATA / "mode_parameters.json", model, body["parameters"]
+            parameters = None
+            if mode != "rtabmap":
+                parameters = (
+                    mode_parameters.save(
+                        DATA / "mode_parameters.json", model, body["parameters"]
+                    )
+                    if "parameters" in body
+                    else mode_parameters.load(DATA / "mode_parameters.json", model)
                 )
-                if "parameters" in body
-                else mode_parameters.load(DATA / "mode_parameters.json", model)
-            )
             snapshot = {
                 "namespace": namespace,
                 "model": model,
@@ -255,6 +290,8 @@ class ModeManager:
                 "map": selected_map.parent.name if selected_map else None,
                 "parameters": parameters,
             }
+            if rtabmap_options:
+                snapshot.update(rtabmap_options)
             log_file = None
             try:
                 DATA.mkdir(parents=True, exist_ok=True)
@@ -285,7 +322,21 @@ class ModeManager:
                 ]
                 if selected_map:
                     arguments.append(selected_map)
-                arguments.extend(["--parameters", json.dumps(parameters)])
+                if rtabmap_options:
+                    arguments.extend(
+                        [
+                            "--camera-profile",
+                            camera,
+                            "--odometry-mode",
+                            odometry,
+                            "--image-transport",
+                            image_transport,
+                            "--database-path",
+                            database_path,
+                        ]
+                    )
+                else:
+                    arguments.extend(["--parameters", json.dumps(parameters)])
                 process = await asyncio.create_subprocess_exec(
                     *distrobox_command(box, domain, *arguments),
                     cwd=ROOT,
@@ -314,10 +365,12 @@ class ModeManager:
             self.task = asyncio.create_task(self.watch(process))
             return self.status()
 
-    async def stop(self):
+    async def stop(self, expected_mode=None):
         async with self.lock:
             if self.process is None:
                 return self.status()
+            if expected_mode is not None and self.mode != expected_mode:
+                raise HTTPException(409, "a different workstation mode is active")
             self.state = "stopping"
             self.process.stdin.close()
             try:

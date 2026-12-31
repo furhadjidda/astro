@@ -1,6 +1,7 @@
 """Unit tests for OAK-D Lite launch configuration."""
 
 import importlib.util
+import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,6 +10,7 @@ import yaml
 from launch import LaunchContext, LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
+from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 ROS2 = Path(__file__).resolve().parents[1]
@@ -30,6 +32,8 @@ def package_share(package):
         return str(CAMERA)
     if package == "astro_robot_description":
         return str(ROS2 / "src/astro_robot_description")
+    if package == "robot_bringup":
+        return str(ROS2 / "src/robot_bringup")
     return f"/unused/{package}"
 
 
@@ -200,6 +204,133 @@ class OakCameraTest(unittest.TestCase):
                     ),
                     "/custom.yaml",
                 )
+
+    def test_realsense_rgbd_profile_is_opt_in_and_aligned(self):
+        """Check the D455 RGB-D profile without starting camera hardware."""
+        launch = load_launch(BRINGUP)
+        with patch.object(
+            launch, "get_package_share_directory", side_effect=package_share
+        ), patch("os.path.exists", return_value=True):
+            description = launch.generate_launch_description()
+        group = next(
+            action for action in description.entities if isinstance(action, GroupAction)
+        )
+        include = next(
+            action
+            for action in group.get_sub_entities()
+            if isinstance(action, IncludeLaunchDescription)
+            and "align_depth.enable" in dict(action.launch_arguments)
+        )
+
+        for mode, expected in (
+            ("rgb", ("False", "False", "False")),
+            ("rgbd", ("True", "True", "True")),
+        ):
+            with self.subTest(mode=mode):
+                context = LaunchContext()
+                context.launch_configurations.update(
+                    {"enable_realsense": "true", "realsense_camera_mode": mode}
+                )
+                with patch.object(FindPackageShare, "find", side_effect=package_share):
+                    declare_arguments(description, context)
+                arguments = {
+                    key: perform_substitutions(
+                        context, normalize_to_list_of_substitutions(value)
+                    )
+                    for key, value in include.launch_arguments
+                }
+                self.assertEqual(
+                    (
+                        arguments["enable_depth"],
+                        arguments["enable_sync"],
+                        arguments["align_depth.enable"],
+                    ),
+                    expected,
+                )
+                self.assertEqual(arguments["depth_module.depth_profile"], "480x270x15")
+                self.assertTrue(Path(arguments["config_file"]).is_file())
+
+    def test_realsense_mount_connects_driver_frame_only_when_enabled(self):
+        for model in ("burger", "waffle"):
+            with self.subTest(model=model):
+                launch = load_launch(BRINGUP)
+                mounts = []
+
+                def capture_node(**kwargs):
+                    node = Node(**kwargs)
+                    if kwargs.get("name") == "realsense_mount_tf":
+                        mounts.append((node, kwargs))
+                    return node
+
+                with patch.dict(os.environ, {"ASTRO_ROBOT_MODEL": model}), patch.object(
+                    launch, "get_package_share_directory", side_effect=package_share
+                ), patch("os.path.exists", return_value=True), patch.object(
+                    launch, "Node", side_effect=capture_node
+                ):
+                    description = launch.generate_launch_description()
+                self.assertEqual(len(mounts), 1)
+                node, mount = mounts[0]
+                group = next(
+                    action
+                    for action in description.entities
+                    if isinstance(action, GroupAction)
+                )
+                self.assertIn(node, group.get_sub_entities())
+                self.assertEqual(mount["package"], "tf2_ros")
+                self.assertEqual(mount["executable"], "static_transform_publisher")
+                disabled = LaunchContext()
+                disabled.launch_configurations["enable_realsense"] = "false"
+                with patch.object(FindPackageShare, "find", side_effect=package_share):
+                    declare_arguments(description, disabled)
+                self.assertFalse(mount["condition"].evaluate(disabled))
+
+                for overrides, expected in (
+                    ({}, ["0.0"] * 6),
+                    (
+                        {
+                            "realsense_cam_pos_x": "0.12",
+                            "realsense_cam_pos_y": "-0.03",
+                            "realsense_cam_pos_z": "0.2",
+                            "realsense_cam_roll": "0.1",
+                            "realsense_cam_pitch": "0.2",
+                            "realsense_cam_yaw": "-0.3",
+                        },
+                        ["0.12", "-0.03", "0.2", "0.1", "0.2", "-0.3"],
+                    ),
+                ):
+                    context = LaunchContext()
+                    context.launch_configurations.update(
+                        {
+                            "enable_realsense": "true",
+                            "robot_namespace": "robot2",
+                            **overrides,
+                        }
+                    )
+                    with patch.object(
+                        FindPackageShare, "find", side_effect=package_share
+                    ):
+                        declare_arguments(description, context)
+                    self.assertTrue(mount["condition"].evaluate(context))
+                    arguments = [
+                        perform_substitutions(
+                            context, normalize_to_list_of_substitutions(arg)
+                        )
+                        for arg in mount["arguments"]
+                    ]
+                    self.assertEqual(arguments[1:12:2], expected)
+                    self.assertEqual(
+                        arguments[0:12:2],
+                        ["--x", "--y", "--z", "--roll", "--pitch", "--yaw"],
+                    )
+                    self.assertEqual(
+                        arguments[-4:],
+                        [
+                            "--frame-id",
+                            "robot2/base_link",
+                            "--child-frame-id",
+                            "camera_link",
+                        ],
+                    )
 
 
 if __name__ == "__main__":
