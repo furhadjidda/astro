@@ -34,15 +34,25 @@ cat > "$scratch/bin/docker" <<'EOF'
 set -euo pipefail
 case "$1" in
   buildx)
-    target= output= packages=
+    target= output= packages= dependency=
     while (($#)); do
       case "$1" in
         --target) target="$2"; shift ;;
         --output) output="$2"; shift ;;
         --build-arg) [[ "$2" != OVERLAY_PACKAGES=* ]] || packages="${2#*=}"; shift ;;
+        --build-context)
+          [[ "$2" != dependency-image=* ]] || dependency="${2#*=}"
+          shift
+          ;;
       esac
       shift
     done
+    if [[ "$target" == overlay-fingerprint || "$target" == overlay-export ]]; then
+      [[ "$dependency" == docker-image://ghcr.io/test/astro:dependencies ]] || {
+        echo "Overlay build did not receive the dependency image context." >&2
+        exit 1
+      }
+    fi
     case "$target" in
       overlay-fingerprint)
         mkdir -p "${output#type=local,dest=}"
@@ -87,6 +97,7 @@ export MOCK_REMOTE="$scratch/remote" MOCK_PAYLOAD="$scratch/payload"
 export MOCK_BUILDS="$scratch/builds" MOCK_COMPOSE="$scratch/compose"
 export MOCK_ODOM_TF="$scratch/odom-tf"
 export PATH="$scratch/bin:$PATH"
+export DEPENDENCY_IMAGE=ghcr.io/test/astro:dependencies
 
 cd "$scratch/work"
 make overlay-init PI=pi.local PI_USER=pi ROBOT_MODEL=burger ENABLE_OAK=true OAK_CAMERA_MODE=rgbd ENABLE_FOXGLOVE=true

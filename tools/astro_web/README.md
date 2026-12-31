@@ -302,6 +302,30 @@ process group, escalating if necessary. A remote command already started over
 SSH may continue on the Pi; inspect the robot and deployment state before
 retrying, especially after an interrupted flash.
 
+#### Quick deploy for small code changes
+
+In the Actions panel:
+
+1. **Set up quick deploy (full build)** runs `make overlay-init` to build and
+   deploy a full baseline once.
+2. After editing code, select the **Changed ROS 2 package**, then click
+   **Quick deploy package** (`make overlay-deploy`). It builds that package and
+   packages that depend on it, retains earlier quick-deployed packages, and
+   restarts the ROS service. Deploy one package at a time.
+3. **Undo quick deploys** (`make overlay-reset`) restores the baseline.
+
+Completed setup is saved in `ros2/.overlay/` and detected automatically when
+the console reopens; exiting the UI does not require another setup. The panel
+distinguishes an unfinished setup from one that was never started. A partial
+snapshot is not a usable baseline: setup must finish its image verification
+and dependency fingerprint export before quick deploy can be enabled.
+
+These actions use the saved deployment profile. Set up again after changing
+`package.xml`, adding a package, changing the Dockerfile, Compose file, udev
+rules, `astro.repos` or deployment profile, or a **Build & deploy** that changes
+the image. Quick deploy updates ROS 2 only; use the firmware actions for firmware
+changes. Baseline compatibility errors appear in the job log.
+
 ### 3. Verify the robot
 
 Open **Robot** and select **Refresh telemetry**. Confirm CPU, memory, disk,

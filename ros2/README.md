@@ -708,6 +708,11 @@ make overlay-reset PI=pi.local PI_USER=ubuntu
 Use a full `make deploy` for dependency, manifest, interface, Dockerfile, or
 Compose changes.
 
+Setup verifies the RealSense SDK against the deployed baseline, including
+libraries installed under the architecture-specific ROS library directory
+(for example, `lib/aarch64-linux-gnu/`). Missing libraries, broken symlinks,
+or different SDK binaries stop setup with an explicit error.
+
 ## Commands
 
 Run from `ros2/` on the development host:

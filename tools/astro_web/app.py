@@ -15,6 +15,7 @@ from asyncio.subprocess import PIPE, STDOUT
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.etree import ElementTree
 
 import mode_parameters
 import modes
@@ -869,34 +870,118 @@ def parse(j, line):
         j["pct"] = min(100, int(m[1]))
 
 
+def deployment_args(s):
+    return [
+        f"PI={s['host']}",
+        f"PI_USER={s['user']}",
+        f"ROBOT_MODEL={s['model']}",
+        f"ROBOT_NAMESPACE={s['namespace']}",
+        f"REMOTE_DIR={s['remote_dir']}",
+        f"LIDAR_MODEL={s['lidar']}",
+        f"MICROROS_TRANSPORT={s['transport']}",
+        f"MICROROS_UDP_PORT={s['udp_port']}",
+        f"ROS_DOMAIN_ID={s['domain_id']}",
+        f"ENABLE_OAK={str(s['oak']).lower()}",
+        f"OAK_CAMERA_MODE={s['oak_mode']}",
+        f"ENABLE_REALSENSE={str(s['realsense']).lower()}",
+        f"REALSENSE_CAMERA_MODE={s['realsense_mode']}",
+        f"PUBLISH_ODOM_TF={str(s['publish_odom_tf']).lower()}",
+        "ENABLE_FOXGLOVE=false",
+    ]
+
+
+def overlay_command(target):
+    return ("ros2", lambda s: ["make", target, *deployment_args(s)])
+
+
+def overlay_packages(ros2: Path):
+    src = ros2 / "src"
+    packages = []
+    for manifest in src.glob("**/package.xml"):
+        if manifest.relative_to(src).parts[0] == "external":
+            continue
+        try:
+            name = ElementTree.parse(manifest).findtext("name")
+        except (OSError, ElementTree.ParseError) as exc:
+            raise HTTPException(
+                500, f"cannot read package manifest: {manifest}"
+            ) from exc
+        if name is None or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name.strip()):
+            raise HTTPException(500, f"invalid package name in: {manifest}")
+        packages.append(name.strip())
+    return sorted(packages)
+
+
+@app.get("/api/overlay")
+def overlay_state():
+    ros2 = configured_repo(load()) / "ros2"
+    overlay = ros2 / ".overlay"
+    result = {
+        "packages": overlay_packages(ros2),
+        "baseline": None,
+        "deployed": [],
+        "status": "not_initialized",
+        "message": 'Not set up yet. Run "Set up quick deploy" once.',
+    }
+    try:
+        saved = (overlay / "current").read_text().strip()
+        baseline = Path(saved)
+    except FileNotFoundError:
+        if any(overlay.glob("baseline.*")):
+            result.update(
+                status="incomplete",
+                message="Previous quick deploy setup did not finish. "
+                "Check the setup job error and retry setup; reopening the UI "
+                "does not erase a completed setup.",
+            )
+        return result
+    except OSError as exc:
+        raise HTTPException(500, "cannot read quick deploy baseline") from exc
+    required = (
+        "image-id",
+        "image-fingerprint",
+        "packages",
+        "manifests",
+        "expected/packages.txt",
+    )
+    if not saved or not all((baseline / name).is_file() for name in required):
+        result.update(
+            status="incomplete",
+            message="Saved quick deploy baseline is incomplete or missing. "
+            "Run setup again.",
+        )
+        return result
+    try:
+        result["deployed"] = (baseline / "packages").read_text().split()
+        result["baseline"] = datetime.fromtimestamp(
+            (baseline / "image-id").stat().st_mtime, timezone.utc
+        ).isoformat()
+    except OSError as exc:
+        raise HTTPException(
+            500, "cannot read quick deploy baseline; run setup again"
+        ) from exc
+    result.update(
+        status="ready",
+        message="Saved quick deploy setup found. No setup is needed just "
+        "because the UI was reopened. The deploy command verifies the Pi "
+        "image and baseline compatibility before applying changes.",
+    )
+    return result
+
+
 COMMANDS = {  # action -> (cwd key, argv builder)
     "buildx": ("ros2", lambda s: ["make", "setup-buildx"]),
     "deploy": (
         "ros2",
         lambda s: (
-            [
-                "make",
-                "deploy",
-                f"PI={s['host']}",
-                f"PI_USER={s['user']}",
-                f"ROBOT_MODEL={s['model']}",
-                f"ROBOT_NAMESPACE={s['namespace']}",
-                f"REMOTE_DIR={s['remote_dir']}",
-                f"LIDAR_MODEL={s['lidar']}",
-                f"MICROROS_TRANSPORT={s['transport']}",
-                f"MICROROS_UDP_PORT={s['udp_port']}",
-                f"ROS_DOMAIN_ID={s['domain_id']}",
-                f"ENABLE_OAK={str(s['oak']).lower()}",
-                f"OAK_CAMERA_MODE={s['oak_mode']}",
-                f"ENABLE_REALSENSE={str(s['realsense']).lower()}",
-                f"REALSENSE_CAMERA_MODE={s['realsense_mode']}",
-                f"PUBLISH_ODOM_TF={str(s['publish_odom_tf']).lower()}",
-                "ENABLE_FOXGLOVE=false",
-            ]
+            ["make", "deploy", *deployment_args(s)]
             + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
             + [f"FIRMWARE_DEVICE={s['firmware_device']}"]
         ),
     ),
+    "overlay-init": overlay_command("overlay-init"),
+    "overlay-deploy": overlay_command("overlay-deploy"),
+    "overlay-reset": overlay_command("overlay-reset"),
     "flash-usb": (
         ".",
         lambda s: [
@@ -984,13 +1069,13 @@ async def run_job(j, argv, cwd):
 
 
 @app.post("/api/run/{action}")
-async def run(action: str):
+async def run(action: str, package: str = ""):
     if action not in COMMANDS:
         raise HTTPException(404)
     if any(not x["done"] for x in jobs.values()):
         raise HTTPException(409, "another job is still running")
     s = load()
-    if action in ("deploy", "flash-usb"):
+    if action in ("deploy", "flash-usb") or action.startswith("overlay-"):
         validate_firmware_selection(s)
     if action == "flash-usb" or (action == "deploy" and s["flash"]):
         validate_flash_path(s)
@@ -998,6 +1083,11 @@ async def run(action: str):
     cwd = configured_repo(s) / (sub if sub != "." else "")
     if not cwd.is_dir():
         raise HTTPException(400, f"directory not found: {cwd}")
+    argv = build(s)
+    if action == "overlay-deploy":
+        if package not in overlay_packages(cwd):
+            raise HTTPException(400, "select a local ROS 2 package to quick deploy")
+        argv.append(f"PACKAGE={package}")
     jid = uuid.uuid4().hex[:8]
     jobs[jid] = {
         "log": [],
@@ -1008,7 +1098,7 @@ async def run(action: str):
         "action": action,
         "t": time.monotonic(),
     }
-    asyncio.create_task(run_job(jobs[jid], build(s), str(cwd)))
+    asyncio.create_task(run_job(jobs[jid], argv, str(cwd)))
     return {"id": jid}
 
 
@@ -1058,7 +1148,7 @@ async def stream(jid: str):
                 i += 1
             state = {k: j[k] for k in ("pct", "phase", "done", "rc")}
             state["cancelled"] = j.get("cancel_requested", False)
-            if j["action"] == "deploy":
+            if j["action"] == "deploy" or j["action"].startswith("overlay-"):
                 state["elapsed"] = max(0, j.get("ended", time.monotonic()) - j["t"])
             yield f"event: st\ndata: {json.dumps(state)}\n\n"
             if j["done"] and i >= len(j["log"]):

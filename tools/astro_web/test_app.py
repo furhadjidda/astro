@@ -691,6 +691,92 @@ class FoxgloveDeploymentTest(unittest.TestCase):
                         self.assertEqual(raised.exception.status_code, 400)
 
 
+class QuickDeployTest(unittest.IsolatedAsyncioTestCase):
+    async def test_quick_deploy_runs_only_for_a_local_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "ros2/src"
+            for folder, name in (("demo", "demo"), ("external/vendor", "vendor")):
+                (src / folder).mkdir(parents=True)
+                (src / folder / "package.xml").write_text(
+                    f"<package><name>{name}</name></package>"
+                )
+            settings = {**app.DEFAULTS, "repo": directory, "flash": True}
+            with patch.object(app, "load", return_value=settings), patch.object(
+                app, "run_job", new=AsyncMock()
+            ) as run_job, patch.dict(app.jobs, {}, clear=True):
+                self.assertEqual(app.overlay_state()["packages"], ["demo"])
+                self.assertIsNone(app.overlay_state()["baseline"])
+                self.assertEqual(app.overlay_state()["status"], "not_initialized")
+                for package in ("", "vendor", "demo FLASH_FIRMWARE=1"):
+                    with self.assertRaises(HTTPException) as raised:
+                        await app.run("overlay-deploy", package)
+                    self.assertEqual(raised.exception.status_code, 400)
+                await app.run("overlay-deploy", "demo")
+                await asyncio.sleep(0)
+                argv = run_job.await_args.args[1]
+                self.assertEqual(argv[:2], ["make", "overlay-deploy"])
+                self.assertEqual(argv[-1], "PACKAGE=demo")
+                self.assertNotIn("FLASH_FIRMWARE=1", argv)
+
+    def test_overlay_commands_share_deployment_settings_without_flashing(self):
+        settings = {**app.DEFAULTS, "flash": True, "oak": True, "domain_id": 42}
+        for action in ("overlay-init", "overlay-deploy", "overlay-reset"):
+            with self.subTest(action=action):
+                argv = app.COMMANDS[action][1](settings)
+                self.assertEqual(argv, ["make", action, *app.deployment_args(settings)])
+                self.assertNotIn("FLASH_FIRMWARE=1", argv)
+
+    def test_baseline_status_and_incomplete_baseline_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            overlay = Path(directory) / "ros2/.overlay"
+            baseline = overlay / "baseline.test"
+            baseline.mkdir(parents=True)
+            (overlay / "current").write_text(str(baseline))
+            (baseline / "packages").write_text("robot_bringup\n")
+            with patch.object(
+                app, "load", return_value={**app.DEFAULTS, "repo": directory}
+            ):
+                self.assertEqual(app.overlay_state()["status"], "incomplete")
+                (baseline / "expected").mkdir()
+                for name in (
+                    "image-id",
+                    "image-fingerprint",
+                    "manifests",
+                    "expected/packages.txt",
+                ):
+                    (baseline / name).write_text("test")
+                state = app.overlay_state()
+                self.assertEqual(state["deployed"], ["robot_bringup"])
+                self.assertIsNotNone(state["baseline"])
+                self.assertEqual(state["status"], "ready")
+                # A fresh console process must rediscover setup without any job history.
+                command = (
+                    "import json, app; "
+                    f"app.load = lambda: {{**app.DEFAULTS, 'repo': {directory!r}}}; "
+                    "print(json.dumps(app.overlay_state()))"
+                )
+                reopened = json.loads(
+                    subprocess.check_output(
+                        [sys.executable, "-c", command], cwd=app.ROOT, text=True
+                    )
+                )
+                self.assertEqual(reopened, state)
+
+    def test_unfinished_setup_is_not_reported_as_never_initialized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = Path(directory) / "ros2/.overlay/baseline.partial"
+            baseline.mkdir(parents=True)
+            (baseline / "image-id").write_text("test")
+            with patch.object(
+                app, "load", return_value={**app.DEFAULTS, "repo": directory}
+            ):
+                state = app.overlay_state()
+                self.assertEqual(state["status"], "incomplete")
+                self.assertIsNone(state["baseline"])
+                self.assertIn("did not finish", state["message"])
+                self.assertFalse((baseline.parent / "current").exists())
+
+
 class ConsoleVersionTest(unittest.TestCase):
     def test_version_and_errors(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -711,6 +797,9 @@ class DeploymentTimerTest(unittest.IsolatedAsyncioTestCase):
             ("deploy", 0),
             ("deploy", 1),
             ("deploy", -15),
+            ("overlay-init", 0),
+            ("overlay-deploy", 1),
+            ("overlay-reset", 0),
             ("flash-usb", 0),
         ):
             job = {
@@ -727,7 +816,7 @@ class DeploymentTimerTest(unittest.IsolatedAsyncioTestCase):
                 response = await app.stream("test")
                 event = await response.body_iterator.__anext__()
                 state = json.loads(event.split("data: ", 1)[1])
-                if action == "deploy":
+                if action == "deploy" or action.startswith("overlay-"):
                     self.assertEqual(state["elapsed"], 3666)
                 else:
                     self.assertNotIn("elapsed", state)

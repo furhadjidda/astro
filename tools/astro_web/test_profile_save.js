@@ -313,7 +313,7 @@ test("deployment timer renders streamed elapsed time and freezes on completion",
             addEventListener(_name, listener) { this.state = listener; }
             close() { this.closed = true; }
         },
-        clearVersions() {}, refreshVersions() {},
+        clearVersions() {}, refreshVersions() {}, refreshOverlay() {},
     };
     vm.runInNewContext(`let job='job1'; ${code}; globalThis.follow=follow; globalThis.format=formatElapsed;`, context);
     assert.equal(context.format(3666), "1:01:06");
@@ -326,4 +326,54 @@ test("deployment timer renders streamed elapsed time and freezes on completion",
     assert.equal(elements.elapsed.textContent, "Elapsed: 01:02");
     assert.equal(elements.ph.textContent, "Completed");
     assert.equal(source.closed, true);
+});
+
+test("quick deploy submits the selected package and starts its timer", async () => {
+    const {start, calls, elements} = setup(false);
+    await start("overlay-deploy?package=robot_bringup");
+    assert.equal(calls[1][0], "/api/run/overlay-deploy?package=robot_bringup");
+    assert.equal(elements.elapsed.textContent, "Elapsed: 00:00");
+});
+
+test("quick deploy requires a package selection", async () => {
+    const code = html.slice(html.indexOf("function runOverlay()"), html.indexOf("\nasync function run(a)"));
+    const elements = {overlayPackage: {value: ""}, overlayStatus: {}};
+    const calls = [];
+    const context = {$: id => elements[id], run: action => calls.push(action)};
+    vm.runInNewContext(`${code}; globalThis.start=runOverlay;`, context);
+    context.start();
+    assert.equal(calls.length, 0);
+    assert.match(elements.overlayStatus.textContent, /Select the package/);
+    elements.overlayPackage.value = "robot_bringup";
+    context.start();
+    assert.equal(calls[0], "overlay-deploy?package=robot_bringup");
+});
+
+test("reopening detects saved setup and explains incomplete setup without launching a job", async () => {
+    const code = html.slice(html.indexOf("async function refreshOverlay()"), html.indexOf("\nfunction runOverlay()"));
+    const elements = {
+        overlayPackage: {value: "robot_bringup", replaceChildren() {}},
+        overlayDeploy: {}, overlayReset: {}, overlayStatus: {},
+    };
+    let state = {
+        packages: ["robot_bringup"], baseline: "2026-12-31T12:00:00Z",
+        deployed: ["robot_bringup"], message: "Saved setup found. No setup needed.",
+    };
+    const context = {
+        $: id => elements[id],
+        Option: class {},
+        api: async url => {
+            assert.equal(url, "/api/overlay");
+            return state;
+        },
+    };
+    vm.runInNewContext(`${code}; globalThis.refresh=refreshOverlay;`, context);
+    await context.refresh();
+    assert.equal(elements.overlayDeploy.disabled, false);
+    assert.equal(elements.overlayReset.disabled, false);
+    assert.match(elements.overlayStatus.textContent, /No setup needed/);
+    state = {...state, baseline: null, message: "Previous setup did not finish."};
+    await context.refresh();
+    assert.equal(elements.overlayDeploy.disabled, true);
+    assert.equal(elements.overlayStatus.textContent, state.message);
 });

@@ -857,6 +857,74 @@ class PiMicroRosTest(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
 
+    def test_overlay_baseline_checks_flat_and_multiarch_realsense_libraries(self):
+        stage = (
+            (ROS2 / "DockerFile")
+            .read_text()
+            .split("FROM builder AS overlay-baseline-check\n", 1)[1]
+            .split("\nFROM ", 1)[0]
+        )
+        check = (
+            stage.split("\nRUN ", 1)[1].replace("\\\n", "").split("&& dpkg-query", 1)[0]
+        )
+        for layout, case in (
+            ("", "matching"),
+            ("aarch64-linux-gnu", "matching"),
+            ("aarch64-linux-gnu", "mismatch"),
+            ("aarch64-linux-gnu", "broken-link"),
+            ("aarch64-linux-gnu", "missing"),
+        ):
+            with self.subTest(
+                layout=layout, case=case
+            ), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for path in (
+                    "install",
+                    "baseline-install",
+                    "runtime-lib",
+                    "baseline-lib",
+                ):
+                    (root / path).mkdir()
+                if case != "missing":
+                    for path in ("runtime-lib", "baseline-lib"):
+                        libs = root / path / layout
+                        libs.mkdir(exist_ok=True)
+                        (libs / "librealsense2.so.2").write_text(
+                            "different"
+                            if case == "mismatch" and path == "runtime-lib"
+                            else "sdk"
+                        )
+                        (libs / "librealsense2.so").symlink_to(
+                            "missing"
+                            if case == "broken-link" and path == "baseline-lib"
+                            else "librealsense2.so.2"
+                        )
+                command = check
+                for original, replacement in (
+                    ("/ws/install", "install"),
+                    ("/baseline-install", "baseline-install"),
+                    ("/baseline-runtime-lib", "baseline-lib"),
+                    ("/opt/ros/jazzy/lib", "runtime-lib"),
+                ):
+                    command = command.replace(original, str(root / replacement))
+                result = subprocess.run(
+                    ["bash", "-o", "pipefail", "-c", command],
+                    capture_output=True,
+                    text=True,
+                )
+                if case == "matching":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(
+                        {
+                            "mismatch": "differs from baseline",
+                            "broken-link": "Missing or broken",
+                            "missing": "missing from the baseline",
+                        }[case],
+                        result.stderr,
+                    )
+
     def test_remote_firmware_and_overlay_scripts_apply_realsense_selection(self):
         """Check remote scripts pass RealSense/model settings to Docker.
 

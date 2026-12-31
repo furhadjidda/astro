@@ -149,6 +149,7 @@ case "${1:-}" in
     docker rm "$container" >/dev/null
     trap - EXIT
     docker buildx build --platform linux/arm64 --target overlay-fingerprint \
+      --build-context "dependency-image=docker-image://$DEPENDENCY_IMAGE" \
       --build-context "overlay-baseline=$baseline/expected" \
       --build-arg "BUILD_JOBS=$BUILD_JOBS" --build-arg "PARALLEL_WORKERS=$PARALLEL_WORKERS" \
       --output "type=local,dest=$baseline/metadata" \
@@ -182,6 +183,7 @@ case "${1:-}" in
     packages="$( { cat "$baseline/packages"; printf '%s\n' "$PACKAGE"; } | sort -u | paste -sd ' ' -)"
     archive="$baseline/overlay.tar"
     docker buildx build --platform linux/arm64 --target overlay-export \
+      --build-context "dependency-image=docker-image://$DEPENDENCY_IMAGE" \
       --build-context "overlay-source=$PWD" \
       --build-context "overlay-baseline=$baseline/expected" \
       --build-arg "OVERLAY_PACKAGES=$packages" --build-arg "BUILD_JOBS=$BUILD_JOBS" \
