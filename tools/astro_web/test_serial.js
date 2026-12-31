@@ -50,42 +50,63 @@ function monitor() {
         containerLogs: new Element(),
     };
     const context = {
-        $: id => elements[id],
-        window: {addEventListener() {}},
         document: {createElement: () => new Element()},
+        J: (method, body) => ({method, body}),
         api: async () => [],
-        AbortController, TextDecoder, Number, JSON,
+        Number,
     };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "static/serial.js"), "utf8") +
-        "\nglobalThis.start = startSerial; globalThis.stop = stopSerial; globalThis.message = serialMessage; globalThis.clear = clearSerial; globalThis.refreshLogs = refreshSerialLogs; globalThis.container = containerMonitor;", context);
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "static/serial.js"), "utf8"), context);
+    const {serial, container} = context.createRobotMonitors({
+        base: "/api/robots/r1", element: id => elements[id],
+    });
+    Object.assign(context, {
+        start: serial.start, stop: serial.stop, message: serial.message, clear: serial.clear,
+        refreshLogs: serial.refreshLogs, lost: serial.lost, shown: serial.shown, container,
+    });
     return {context, elements};
 }
 
-test("renders split stream data as text and bounds output", async () => {
+test("starts on its robot, renders output as text and bounds it", async () => {
     const {context, elements} = monitor();
-    const bytes = new TextEncoder().encode([
-        JSON.stringify({type: "status", value: "Connected"}),
-        JSON.stringify({type: "data", value: "<b>RAK µ</b>\n"}),
-        JSON.stringify({type: "end", value: "Serial monitor stopped"}),
-        "",
-    ].join("\n"));
-    let index = 0;
-    context.fetch = async (_url, options) => {
-        assert.deepEqual(JSON.parse(options.body), {device: "/dev/ttyUSB0", baud: 115200});
-        return {ok: true, body: {getReader: () => ({read: async () => {
-            if (index >= bytes.length) return {done: true};
-            const value = bytes.slice(index, index + 3);
-            index += 3;
-            return {value, done: false};
-        }})}};
-    };
+    const calls = [];
+    context.api = async (url, options) => { calls.push([url, options?.body]); return []; };
     await context.start();
+    assert.equal(calls[0][0], "/api/robots/r1/serial/start");
+    assert.deepEqual({...calls[0][1]}, {device: "/dev/ttyUSB0", baud: 115200});
+    assert.equal(elements.serialStart.disabled, true);
+    assert.equal(elements.serialStop.disabled, false);
+    context.message({type: "data", value: "<b>RAK µ</b>\n"});
+    context.message({type: "end", value: "Serial monitor stopped"});
     assert.equal(elements.serialOutput.textContent, "<b>RAK µ</b>\n");
     assert.equal(elements.serialStatus.textContent, "Serial monitor stopped");
     assert.equal(elements.serialStart.disabled, false);
     assert.equal(elements.serialStop.disabled, true);
     context.message({type: "data", value: "x".repeat(200001)});
     assert.equal(elements.serialOutput.textContent.length, 200000);
+});
+
+test("a rejected start is reported and can be retried", async () => {
+    const {context, elements} = monitor();
+    context.api = async url => {
+        if (url.endsWith("/start")) throw Error("Port in use");
+        return [];
+    };
+    await context.start();
+    assert.equal(elements.serialStatus.textContent, "Error: Port in use");
+    assert.equal(elements.serialStart.disabled, false);
+});
+
+test("hidden output keeps following and a lost connection is reported", async () => {
+    const {context, elements} = monitor();
+    await context.start();
+    elements.serialOutput.clientHeight = 0;
+    context.message({type: "data", value: "hidden\n"});
+    elements.serialOutput.scrollHeight = 900;
+    context.shown();
+    assert.equal(elements.serialOutput.scrollTop, 900);
+    context.lost("Console connection lost");
+    assert.match(elements.serialStatus.textContent, /Console connection lost; remote cleanup may be delayed/);
+    assert.equal(elements.serialStart.disabled, true);
 });
 
 test("colors complete and split lines like Astromon and strips split ANSI colors", () => {
@@ -135,24 +156,16 @@ test("follows at the bottom, pauses while scrolled up, and resumes at the bottom
 
 test("stop calls the backend and preserves a stream error", async () => {
     const {context, elements} = monitor();
-    let release, stopCalled = false;
-    context.fetch = async () => ({ok: true, body: {getReader: () => ({
-        read: () => new Promise(resolve => { release = resolve; }),
-    })}});
+    await context.start();
+    const calls = [];
     context.api = async url => {
-        assert.equal(url, "/api/serial/stop");
-        stopCalled = true;
-        release({value: new TextEncoder().encode(
-            '{"type":"error","value":"Port disconnected"}\n{"type":"end","value":"Stopped"}\n'
-        ), done: false});
+        calls.push(url);
+        context.message({type: "error", value: "Port disconnected"});
+        context.message({type: "end", value: "Stopped"});
+        return [];
     };
-    const running = context.start();
-    await new Promise(resolve => setImmediate(resolve));
     await context.stop();
-    assert.equal(stopCalled, true);
-    await new Promise(resolve => setImmediate(resolve));
-    release({done: true});
-    await running;
+    assert.equal(calls[0], "/api/robots/r1/serial/stop");
     assert.equal(elements.serialStatus.textContent, "Error: Port disconnected");
 });
 
@@ -163,13 +176,13 @@ test("shows the saved session and downloadable logs without interpreting filenam
     assert.equal(elements.serialLogMessage.textContent, `Saving session to ${name}`);
     context.api = async url => {
         assert.equal(url, "/api/serial/logs");
-        return [{name, bytes: 123}];
+        return [{name, bytes: 123, target: "astro@burger.local"}];
     };
     await context.refreshLogs();
     const link = elements.serialLogs.firstChild.firstChild;
     assert.equal(link.href, `/api/serial/logs/${name}`);
     assert.equal(link.download, name);
-    assert.equal(link.textContent, `${name} (123 bytes)`);
+    assert.equal(link.textContent, `astro@burger.local · ${name} (123 bytes)`);
     context.api = async () => { throw Error("Read failed"); };
     await context.refreshLogs();
     assert.equal(elements.serialLogsStatus.textContent, "Could not load saved logs: Read failed");
@@ -177,26 +190,13 @@ test("shows the saved session and downloadable logs without interpreting filenam
 
 test("ROS logs use their own controls, archive, severity colors and scroll following", async () => {
     const {context, elements} = monitor();
-    const bytes = new TextEncoder().encode(
-        '{"type":"log","value":"ros.log"}\n' +
-        '{"type":"data","value":"[INFO] Ready\\n[WARN] Slow\\n[DEBUG] Detail\\n[ERROR] Failed\\n"}\n' +
-        '{"type":"end","value":"ROS logs stopped"}\n'
-    );
-    let sent = false;
-    context.fetch = async (url, options) => {
-        assert.equal(url, "/api/container/stream");
-        assert.deepEqual(JSON.parse(options.body), {});
-        return {ok: true, body: {getReader: () => ({read: async () => {
-            if (sent) return {done: true};
-            sent = true;
-            return {value: bytes, done: false};
-        }})}};
-    };
+    await context.container.start();
+    context.container.message({type: "data", value: "[INFO] Ready\n[WARN] Slow\n[DEBUG] Detail\n[ERROR] Failed\n"});
     context.api = async url => {
         assert.equal(url, "/api/container/logs");
         return [{name: "ros.log", bytes: 10}];
     };
-    await context.container.start();
+    context.container.message({type: "end", value: "ROS logs stopped"});
     assert.deepEqual(elements.containerOutput.children.map(line => line.className),
         ["log-info", "serial-inf", "serial-dbg", "serial-err"]);
     assert.equal(elements.serialOutput.textContent, "");

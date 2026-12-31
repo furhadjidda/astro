@@ -23,6 +23,7 @@ MAPS = DATA / "maps"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 BOX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 NAMESPACE = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
+ANY_OWNER = object()
 SETUP = (
     "source /opt/ros/jazzy/setup.bash && source ros2/install/setup.bash && "
     'export ROS_DOMAIN_ID="$1" RMW_IMPLEMENTATION=rmw_cyclonedds_cpp PATH="/usr/bin:$PATH" && '
@@ -101,21 +102,61 @@ class ModeManager:
         self.state = "idle"
         self.mode = None
         self.snapshot = None
+        self.owner = None
+        self.starting_owner = None
         self.log = ""
         self.warning = ""
         self.stopped_marker = False
         self.log_file = None
         self.log_name = None
 
-    def status(self):
+    def active(self):
+        return self.process is not None or self.state in (
+            "starting",
+            "running",
+            "stopping",
+        )
+
+    def owner_id(self):
+        return self.owner["id"] if self.owner else None
+
+    def owned_by(self, owner_id):
+        """Whether this robot session has an active mode, or one being launched."""
+        return self.starting_owner == owner_id or (
+            self.active() and self.owner_id() == owner_id
+        )
+
+    def owner_label(self):
+        return (
+            f"robot {self.owner['name']}"
+            if self.owner
+            else "the active deployment profile"
+        )
+
+    def active_summary(self):
+        if not self.active():
+            return None
+        return {"state": self.state, "mode": self.mode, "owner": self.owner}
+
+    def status(self, owner_id=ANY_OWNER):
+        """Report the mode; other owners see who holds the lock but not its output."""
+        mine = owner_id is ANY_OWNER or self.owner_id() == owner_id
         return {
-            "state": self.state,
-            "mode": self.mode,
-            "snapshot": self.snapshot,
-            "log": self.log,
-            "warning": self.warning,
-            "log_name": self.log_name,
+            "state": self.state if mine else "idle",
+            "mode": self.mode if mine else None,
+            "snapshot": self.snapshot if mine else None,
+            "log": self.log if mine else "",
+            "warning": self.warning if mine else "",
+            "log_name": self.log_name if mine else None,
+            "owner": self.owner if mine else None,
+            "blocked_by": None if mine else self.active_summary(),
         }
+
+    def require_owner(self, owner_id):
+        if owner_id is not ANY_OWNER and self.owner_id() != owner_id:
+            raise HTTPException(
+                409, f"the active workstation mode belongs to {self.owner_label()}"
+            )
 
     def append_output(self, text):
         self.log = (self.log + text)[-100000:]
@@ -143,11 +184,7 @@ class ModeManager:
 
     async def save_parameters(self, model, values):
         async with self.lock:
-            if self.process is not None or self.state in (
-                "starting",
-                "running",
-                "stopping",
-            ):
+            if self.active():
                 raise HTTPException(
                     409, "stop the workstation mode before changing parameters"
                 )
@@ -200,14 +237,16 @@ class ModeManager:
         self.process = None
         self.close_log()
 
-    async def start(self, body, settings):
+    async def start(self, body, settings, session=None):
         async with self.lock:
-            if self.process is not None or self.state in (
-                "starting",
-                "running",
-                "stopping",
-            ):
-                raise HTTPException(409, "a workstation mode is already active")
+            if session is not None and session["closing"]:
+                raise HTTPException(409, "this robot is disconnecting")
+            if self.active():
+                raise HTTPException(
+                    409,
+                    f"a workstation mode is already active for {self.owner_label()}",
+                )
+            owner = {"id": session["id"], "name": session["name"]} if session else None
             mode = body.get("mode")
             if mode not in ("map", "map_imu", "navigate", "rtabmap"):
                 raise HTTPException(400, "invalid mode")
@@ -221,9 +260,7 @@ class ModeManager:
             if model not in ("burger", "waffle"):
                 raise HTTPException(400, "invalid robot model")
             if "parameters" in body and body.get("parameter_model") != model:
-                raise HTTPException(
-                    409, "deployment model changed; reload mode parameters"
-                )
+                raise HTTPException(409, "robot model changed; reload mode parameters")
             if type(domain) is not int or not 0 <= domain <= 232:
                 raise HTTPException(
                     400, "ROS domain ID must be an integer from 0 to 232"
@@ -308,7 +345,12 @@ class ModeManager:
                 log_file.write(
                     f"# Astro workstation mode: {mode}\n"
                     f"# Started: {started.isoformat()}\n"
-                    f"# Configuration: {json.dumps(snapshot, sort_keys=True)}\n\n"
+                    + (
+                        f"# Target: {settings['user']}@{settings['host']}\n"
+                        if owner
+                        else ""
+                    )
+                    + f"# Configuration: {json.dumps(snapshot, sort_keys=True)}\n\n"
                 )
                 log_file.flush()
                 arguments = [
@@ -337,6 +379,7 @@ class ModeManager:
                     )
                 else:
                     arguments.extend(["--parameters", json.dumps(parameters)])
+                self.starting_owner = owner["id"] if owner else None
                 process = await asyncio.create_subprocess_exec(
                     *distrobox_command(box, domain, *arguments),
                     cwd=ROOT,
@@ -353,6 +396,9 @@ class ModeManager:
                 raise HTTPException(
                     500, f"could not start workstation mode: {exc}"
                 ) from exc
+            finally:
+                self.starting_owner = None
+            self.owner = owner
             self.state = "starting"
             self.mode = mode
             self.snapshot = snapshot
@@ -365,10 +411,11 @@ class ModeManager:
             self.task = asyncio.create_task(self.watch(process))
             return self.status()
 
-    async def stop(self, expected_mode=None):
+    async def stop(self, expected_mode=None, owner_id=ANY_OWNER):
         async with self.lock:
             if self.process is None:
-                return self.status()
+                return self.status(owner_id)
+            self.require_owner(owner_id)
             if expected_mode is not None and self.mode != expected_mode:
                 raise HTTPException(409, "a different workstation mode is active")
             self.state = "stopping"
@@ -388,11 +435,13 @@ class ModeManager:
                     503,
                     f"mode processes stopped, but {self.warning}. Check the robot before continuing.",
                 )
-            return self.status()
+            return self.status(owner_id)
 
-    async def save_map(self, name):
+    async def save_map(self, name, owner_id=ANY_OWNER):
         async with self.lock:
             name = checked_name(name)
+            if self.active():
+                self.require_owner(owner_id)
             if self.state != "running" or self.mode not in ("map", "map_imu"):
                 raise HTTPException(409, "start mapping before saving a map")
             directory = MAPS / name

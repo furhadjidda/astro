@@ -3,6 +3,7 @@ let diagnosticEpoch = 0;
 let diagnosticTimer = null;
 let diagnosticRenderTimer = null;
 let diagnosticSource = null;
+let diagnosticSourceId = "deployment";
 const diagnosticTargetKey = settings => JSON.stringify([settings.user, settings.host, settings.remote_dir]);
 
 function diagnosticNamespace(name) {
@@ -148,17 +149,52 @@ function receiveDiagnostic(status, now) {
     }
 }
 
-function startDiagnostics() {
+function diagnosticSourceLabel() {
+    return diagnosticSourceId === "deployment"
+        ? "Deployment profile" : `Robot ${robots.get(diagnosticSourceId).name}`;
+}
+
+function renderDiagnosticSources() {
+    const select = $("diagnosticSource");
+    const connected = [...robots.values()].filter(robot => robot.state !== "disconnected");
+    if (diagnosticSourceId && diagnosticSourceId !== "deployment" &&
+        !connected.some(robot => robot.id === diagnosticSourceId)) {
+        stopDiagnostics();
+        diagnosticSourceId = "";
+        $("diagnosticMessage").textContent =
+            "The selected robot disconnected; the data below is no longer updating. Choose a source.";
+    }
+    replaceWhenChanged("diagnosticSource",
+        [!diagnosticSourceId, connected.map(robot => robot.id)], () => [
+            ...(diagnosticSourceId ? [] : [new Option("Choose a source", "")]),
+            new Option("Deployment profile target", "deployment"),
+            ...connected.map(robot => new Option(`${robot.name} · ${robotTarget(robot)}`, robot.id)),
+        ]);
+    select.value = diagnosticSourceId;
+}
+
+function selectDiagnosticSource() {
+    diagnosticSourceId = $("diagnosticSource").value;
+    if (diagnosticSourceId) startDiagnostics();
+    renderDiagnosticSources();
+}
+
+// Pass a source to restart only when it is the one being shown.
+function startDiagnostics(onlySource) {
+    if (onlySource && onlySource !== diagnosticSourceId) return;
     stopDiagnostics();
     diagnosticState.clear();
     $("diagnosticResults").innerHTML = "";
     $("diagnosticMessage").textContent = "Connecting to diagnostics…";
-    const source = new EventSource("/api/ros/diagnostics/stream");
+    const source = new EventSource(diagnosticSourceId === "deployment"
+        ? "/api/ros/diagnostics/stream"
+        : `/api/robots/${diagnosticSourceId}/diagnostics/stream`);
     diagnosticSource = source;
-    let target = "unknown target";
+    const label = diagnosticSourceLabel();
+    let target = `${label} (unknown target)`;
     source.addEventListener("target", event => {
         if (source !== diagnosticSource) return;
-        target = JSON.parse(event.data);
+        target = `${label} (${JSON.parse(event.data)})`;
         $("diagnosticMessage").textContent = `Connecting to ${target}…`;
     });
     source.onmessage = event => {
@@ -174,7 +210,9 @@ function startDiagnostics() {
     };
     source.onerror = () => {
         if (source !== diagnosticSource) return;
-        $("diagnosticMessage").textContent = `Diagnostics connection to ${target} lost; reconnecting…`;
+        $("diagnosticMessage").textContent = source.readyState === 2
+            ? `Diagnostics connection to ${target} closed; choose the source again to retry.`
+            : `Diagnostics connection to ${target} lost; reconnecting…`;
     };
     diagnosticRenderTimer = setInterval(() => {
         if (diagnosticState.size) renderDiagnostics();
@@ -193,10 +231,11 @@ function stopDiagnostics() {
 }
 
 async function exitConsole() {
-    if (!confirm("Stop the local web console and its workstation mode? This disconnects all console users but does not stop Pi bringup.")) return;
+    if (!confirm("Stop the local web console and any workstation mode? This disconnects every robot and console user but does not stop Pi bringup.")) return;
     try {
         await api("/api/exit", {method: "POST"});
         stopDiagnostics();
+        leaveRobots();
         document.body.innerHTML = '<main class="main"><div class="card"><h1>Console stopped</h1><p>The robot was not shut down. You can close this tab.</p></div></main>';
     } catch (error) {
         $("exitMessage").textContent = error.message;

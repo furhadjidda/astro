@@ -15,6 +15,7 @@
   "oak_mode": "rgb",
   "realsense": true,
   "realsense_mode": "rgbd",
+  "publish_odom_tf": true,
   "foxglove": false,
   "domain_id": 10,
   "video_port": 8080,

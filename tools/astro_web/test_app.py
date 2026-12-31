@@ -19,12 +19,250 @@ import app
 from fastapi import BackgroundTasks, HTTPException
 
 
+class RobotSessionTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        app.robot_sessions.clear()
+
+    async def asyncTearDown(self):
+        app.robot_sessions.clear()
+
+    async def test_manual_connections_capture_distinct_targets(self):
+        first = {
+            "host": "burger.local",
+            "user": "astro",
+            "model": "burger",
+            "namespace": "robot_burger_1",
+            "domain_id": 10,
+            "firmware_device": "/dev/rak_19001_esp32s3",
+        }
+        second = {**first, "host": "waffle.local", "model": "waffle"}
+        with patch.object(app, "ssh", new=AsyncMock(return_value="")) as ssh:
+            burger = await app.connect_robot({"name": "Burger", "settings": first})
+            waffle = await app.connect_robot({"name": "Waffle", "settings": second})
+        self.assertNotEqual(burger["id"], waffle["id"])
+        self.assertEqual(
+            ssh.await_args_list[0].kwargs["settings"]["host"], "burger.local"
+        )
+        self.assertEqual(
+            ssh.await_args_list[1].kwargs["settings"]["host"], "waffle.local"
+        )
+        self.assertEqual(len(await app.connected_robots()), 2)
+
+    async def test_profile_connect_does_not_load_or_restore_profile(self):
+        profile = {"id": "p1", "name": "Burger", "settings": dict(app.DEFAULTS)}
+        with patch.object(app, "read_profiles", return_value=[profile]), patch.object(
+            app, "ssh", new=AsyncMock(return_value="")
+        ), patch.object(app, "load_profile", new_callable=AsyncMock) as load_profile:
+            result = await app.connect_robot({"profile_id": "p1"})
+        self.assertEqual(result["name"], "Burger")
+        load_profile.assert_not_awaited()
+
+    async def test_failed_or_duplicate_connection_does_not_create_session(self):
+        target = {key: app.DEFAULTS[key] for key in app.ROBOT_TARGET_FIELDS}
+        with patch.object(app, "ssh", new=AsyncMock(return_value="")) as ssh:
+            ssh.side_effect = HTTPException(502, "unreachable")
+            with self.assertRaises(HTTPException):
+                await app.connect_robot({"name": "first", "settings": target})
+            self.assertEqual(await app.connected_robots(), [])
+            ssh.side_effect = None
+            await app.connect_robot({"name": "first", "settings": target})
+            with self.assertRaises(HTTPException) as duplicate:
+                await app.connect_robot({"name": "second", "settings": target})
+            self.assertEqual(duplicate.exception.status_code, 409)
+
+    async def test_ros_queries_use_the_session_snapshot(self):
+        target = {key: app.DEFAULTS[key] for key in app.ROBOT_TARGET_FIELDS}
+        with patch.object(app, "ssh", new=AsyncMock(return_value="")) as ssh:
+            first = await app.connect_robot({"name": "first", "settings": target})
+            second = await app.connect_robot(
+                {"name": "second", "settings": {**target, "host": "other.local"}}
+            )
+            ssh.reset_mock()
+            ssh.return_value = "/robot/node\n"
+            self.assertEqual(
+                await app.connected_robot_nodes(first["id"]), ["/robot/node"]
+            )
+            self.assertEqual(
+                await app.connected_robot_nodes(second["id"]), ["/robot/node"]
+            )
+        self.assertEqual(
+            ssh.await_args_list[0].kwargs["settings"]["host"], target["host"]
+        )
+        self.assertEqual(
+            ssh.await_args_list[1].kwargs["settings"]["host"], "other.local"
+        )
+        self.assertIn("/opt/ros/jazzy/setup.bash", ssh.await_args_list[0].args[0])
+
+    async def test_same_pi_or_host_in_progress_is_rejected_without_blocking_others(
+        self,
+    ):
+        target = {key: app.DEFAULTS[key] for key in app.ROBOT_TARGET_FIELDS}
+        release = asyncio.Event()
+
+        async def ssh(_command, timeout, settings):
+            if settings["host"] == "slow.local":
+                await release.wait()
+                raise HTTPException(504, "ssh timeout")
+            return "serial-1\0"
+
+        with patch.object(app, "ssh", side_effect=ssh):
+            slow = asyncio.create_task(
+                app.connect_robot(
+                    {"name": "slow", "settings": {**target, "host": "slow.local"}}
+                )
+            )
+            await asyncio.sleep(0)
+            first = await app.connect_robot({"name": "first", "settings": target})
+            for host, detail in (
+                ("SLOW.local.", "in progress"),
+                ("alias.local", "same Raspberry Pi as first"),
+            ):
+                with self.assertRaises(HTTPException) as raised:
+                    await app.connect_robot(
+                        {"name": "again", "settings": {**target, "host": host}}
+                    )
+                self.assertEqual(raised.exception.status_code, 409)
+                self.assertIn(detail, raised.exception.detail)
+            release.set()
+            with self.assertRaises(HTTPException) as failed:
+                await slow
+        self.assertEqual(failed.exception.status_code, 504)
+        self.assertEqual(
+            [robot["id"] for robot in await app.connected_robots()], [first["id"]]
+        )
+        self.assertFalse(app.connecting_hosts)
+
+    async def test_disconnect_and_unscoped_api_respect_the_mode_owner(self):
+        target = {key: app.DEFAULTS[key] for key in app.ROBOT_TARGET_FIELDS}
+        manager = app.modes.ModeManager()
+        with patch.object(app, "ssh", new=AsyncMock(return_value="")), patch.object(
+            app, "workstation_modes", manager
+        ):
+            owner = await app.connect_robot({"name": "Burger", "settings": target})
+            other = await app.connect_robot(
+                {"name": "Waffle", "settings": {**target, "host": "other.local"}}
+            )
+            manager.owner = {"id": owner["id"], "name": "Burger"}
+            manager.state, manager.mode, manager.log = "running", "map", "private"
+            manager.process = object()
+            status = await app.robot_mode_status(other["id"])
+            self.assertEqual((status["state"], status["log"]), ("idle", ""))
+            self.assertEqual(status["blocked_by"]["owner"]["name"], "Burger")
+            self.assertEqual(
+                (await app.robot_mode_status(owner["id"]))["log"], "private"
+            )
+            for action in (
+                app.stop_robot_mode(other["id"]),
+                app.save_robot_map(other["id"], {"name": "lab"}),
+                app.start_robot_mode(other["id"], {"mode": "map"}),
+                app.stop_mode(),
+                app.save_map({"name": "lab"}),
+                app.disconnect_robot(owner["id"]),
+            ):
+                with self.assertRaises(HTTPException) as raised:
+                    await action
+                self.assertEqual(raised.exception.status_code, 409)
+            await app.disconnect_robot(other["id"])
+            manager.state, manager.process = "idle", None
+            await app.disconnect_robot(owner["id"])
+        self.assertEqual(await app.connected_robots(), [])
+
+    async def test_page_close_releases_robots_but_retains_a_mode_owner(self):
+        target = {key: app.DEFAULTS[key] for key in app.ROBOT_TARGET_FIELDS}
+        manager = app.modes.ModeManager()
+
+        async def open_page():
+            events = (await app.robot_events()).body_iterator
+            return events, json.loads(await events.__anext__())["client_id"]
+
+        with patch.object(app, "ssh", new=AsyncMock(return_value="")), patch.object(
+            app, "workstation_modes", manager
+        ):
+            page, client = await open_page()
+            other_page, other_client = await open_page()
+            owner, idle, elsewhere = [
+                await app.connect_robot(
+                    {
+                        "name": name,
+                        "settings": {**target, "host": f"{name}.local"},
+                        "client_id": client_id,
+                    }
+                )
+                for name, client_id in (
+                    ("owner", client),
+                    ("idle", client),
+                    ("elsewhere", other_client),
+                )
+            ]
+            manager.owner = {"id": owner["id"], "name": "owner"}
+            manager.state, manager.mode, manager.process = "running", "map", object()
+            await page.aclose()
+            await asyncio.gather(*app.release_tasks)
+            remaining = {robot["id"]: robot for robot in await app.connected_robots()}
+            self.assertEqual(set(remaining), {owner["id"], elsewhere["id"]})
+            self.assertIsNone(remaining[owner["id"]]["client_id"])
+            self.assertEqual(
+                remaining[owner["id"]]["mode"], {"state": "running", "mode": "map"}
+            )
+            with self.assertRaises(HTTPException) as closed:
+                await app.start_robot_container(owner["id"])
+            self.assertEqual(closed.exception.status_code, 409)
+            with self.assertRaises(HTTPException):
+                await app.attach_robot(owner["id"], {"client_id": client})
+            attached = await app.attach_robot(owner["id"], {"client_id": other_client})
+            self.assertEqual(attached["client_id"], other_client)
+            await other_page.aclose()
+            await asyncio.gather(*app.release_tasks)
+            self.assertEqual(
+                [robot["id"] for robot in await app.connected_robots()], [owner["id"]]
+            )
+
+    async def test_disconnect_invalidates_only_that_session(self):
+        target = {key: app.DEFAULTS[key] for key in app.ROBOT_TARGET_FIELDS}
+        with patch.object(app, "ssh", new=AsyncMock(return_value="")):
+            first = await app.connect_robot({"name": "first", "settings": target})
+            second = await app.connect_robot(
+                {"name": "second", "settings": {**target, "host": "other.local"}}
+            )
+        await app.disconnect_robot(first["id"])
+        with self.assertRaises(HTTPException) as missing:
+            await app.connected_robot_status(first["id"])
+        self.assertEqual(missing.exception.status_code, 404)
+        self.assertEqual(app.robot_session(second["id"])["name"], "second")
+
+    async def test_version_queries_share_the_selected_robot_snapshot(self):
+        target = {key: app.DEFAULTS[key] for key in app.ROBOT_TARGET_FIELDS}
+        with patch.object(app, "ssh", new=AsyncMock(return_value="")) as ssh:
+            robot = await app.connect_robot({"name": "first", "settings": target})
+            ssh.reset_mock()
+            ssh.side_effect = ["1.2.3", '{"version": "2.3.4"}', "waffle"]
+            result = await app.connected_robot_versions(robot["id"])
+        self.assertEqual(result["pi"]["version"], "1.2.3")
+        self.assertEqual(result["rak"]["version"], "2.3.4")
+        self.assertEqual(result["model"]["value"], "waffle")
+        self.assertEqual(
+            [call.kwargs["settings"]["host"] for call in ssh.await_args_list],
+            [target["host"]] * 3,
+        )
+
+
 class WorkstationUiTest(unittest.IsolatedAsyncioTestCase):
+    async def test_console_page_and_scripts_disable_browser_caching(self):
+        for endpoint in (
+            app.index,
+            app.dashboard_script,
+            app.serial_script,
+            app.modes_script,
+            app.robots_script,
+        ):
+            with self.subTest(endpoint=endpoint.__name__):
+                self.assertEqual(endpoint().headers.get("cache-control"), "no-store")
+
     async def test_rtabmap_stop_targets_only_rtabmap(self):
         manager = types.SimpleNamespace(stop=AsyncMock(return_value={"state": "idle"}))
         with patch.object(app, "workstation_modes", manager):
             self.assertEqual(await app.stop_rtabmap(), {"state": "idle"})
-        manager.stop.assert_awaited_once_with(expected_mode="rtabmap")
+        manager.stop.assert_awaited_once_with(expected_mode="rtabmap", owner_id=None)
 
     async def test_saved_map_preview_and_incomplete_map_rejection(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -411,6 +649,32 @@ class NamedProfilesTest(unittest.TestCase):
                 self.assertEqual(
                     json.loads(profiles_file.read_text())[0]["settings"], burger
                 )
+
+    def test_deleting_profile_preserves_other_profiles_and_active_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "settings.json"
+            profiles_file = Path(directory) / "profiles.json"
+            with patch.object(app, "CFG", config), patch.object(
+                app, "PROFILES", profiles_file
+            ):
+                active = app.put_settings({"host": "active.local"})
+                first = app.save_profile(
+                    {"name": "first", "settings": dict(app.DEFAULTS)}
+                )
+                second = app.save_profile(
+                    {
+                        "name": "second",
+                        "settings": {**app.DEFAULTS, "host": "other.local"},
+                    }
+                )
+
+                self.assertEqual(app.delete_profile(first["id"]), {"deleted": True})
+                self.assertEqual([p["id"] for p in app.get_profiles()], [second["id"]])
+                self.assertEqual(app.get_settings(), active)
+                with self.assertRaises(HTTPException) as missing:
+                    app.delete_profile(first["id"])
+                self.assertEqual(missing.exception.status_code, 404)
+                self.assertEqual([p["id"] for p in app.get_profiles()], [second["id"]])
 
     def test_older_profile_gets_defaults_not_current_settings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1314,7 +1578,7 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_browser_disconnect_and_console_exit_stop_the_reader(self):
         iterator = await self.start_monitor()
-        session = app.serial_session
+        session = app.profile_viewers.get("serial")
         await iterator.aclose()
         await asyncio.wait_for(session["task"], 6)
         self.assertEqual(self.processes[-1].returncode, 0)
@@ -1363,7 +1627,7 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
                 message = await asyncio.wait_for(outgoing.get(), 3)
                 if b"Listening on" in message.get("body", b""):
                     break
-            session = app.serial_session
+            session = app.profile_viewers.get("serial")
             incoming.put_nowait({"type": "http.disconnect"})
             await asyncio.wait_for(request, 3)
             await asyncio.wait_for(session["task"], 6)
@@ -1407,7 +1671,7 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
             [message["type"] for message in messages], ["status", "log", "error", "end"]
         )
         self.assertIn("astro-serial-not-present", messages[2]["value"])
-        self.assertIsNone(app.serial_session)
+        self.assertIsNone(app.profile_viewers.get("serial"))
         await iterator.aclose()
 
     async def test_log_creation_failure_does_not_open_serial_port(self):
@@ -1428,7 +1692,7 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
             [message["type"] for message in messages], ["status", "error", "end"]
         )
         self.assertIn("Disk full", messages[1]["value"])
-        self.assertIsNone(app.serial_session)
+        self.assertIsNone(app.profile_viewers.get("serial"))
         await response.body_iterator.aclose()
 
     async def test_log_write_failure_stops_and_closes_reader(self):
@@ -1495,7 +1759,7 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_container_logs_save_and_stop_only_the_viewer(self):
         serial_iterator = await self.start_monitor()
-        serial = app.serial_session
+        serial = app.profile_viewers.get("serial")
         iterator = await self.start_container_monitor()
         output = ""
         while "[INFO] ROS ready\n" not in output:
@@ -1515,7 +1779,7 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
             await app.container_stream()
         self.assertEqual(raised.exception.status_code, 409)
         await asyncio.wait_for(app.container_stop(), 6)
-        self.assertIs(app.serial_session, serial)
+        self.assertIs(app.profile_viewers.get("serial"), serial)
         self.assertIsNone(self.processes[0].returncode)
         self.assertEqual(self.processes[1].returncode, 0)
         with self.assertRaises(ProcessLookupError):
@@ -1532,20 +1796,108 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_container_disconnect_and_console_exit_stop_viewers(self):
         iterator = await self.start_container_monitor()
-        session = app.container_session
+        session = app.profile_viewers.get("container")
         await iterator.aclose()
         await asyncio.wait_for(session["task"], 6)
-        self.assertIsNone(app.container_session)
+        self.assertIsNone(app.profile_viewers.get("container"))
         self.assertEqual(self.processes[-1].returncode, 0)
         serial_iterator = await self.start_monitor()
         iterator = await self.start_container_monitor()
         with patch.dict(app.jobs, {}, clear=True):
             await asyncio.wait_for(app.exit_console(BackgroundTasks()), 6)
-        self.assertIsNone(app.serial_session)
-        self.assertIsNone(app.container_session)
+        self.assertIsNone(app.profile_viewers.get("serial"))
+        self.assertIsNone(app.profile_viewers.get("container"))
         self.assertTrue(all(process.returncode == 0 for process in self.processes))
         await iterator.aclose()
         await serial_iterator.aclose()
+
+    async def test_robot_viewers_share_a_page_stream_and_stop_independently(self):
+        docker = Path(self.log_temp.name) / "docker"
+        docker.write_text("#!/bin/sh\necho ready\nexec sleep 60\n")
+        docker.chmod(0o700)
+        hosts = []
+
+        async def local_ssh(*args, **kwargs):
+            hosts.append(next(arg for arg in args if "@" in arg))
+            env = {**os.environ, "PATH": self.log_temp.name + ":" + os.environ["PATH"]}
+            process = await self.spawn(*shlex.split(args[-1]), env=env, **kwargs)
+            self.processes.append(process)
+            return process
+
+        target = {key: app.DEFAULTS[key] for key in app.ROBOT_TARGET_FIELDS}
+        events = (await app.robot_events()).body_iterator
+        client_id = json.loads(await events.__anext__())["client_id"]
+
+        async def until(robot, viewer, kind, text=""):
+            while True:
+                event = json.loads(await asyncio.wait_for(events.__anext__(), 6))
+                if (event.get("robot"), event.get("viewer"), event["type"]) == (
+                    robot["id"],
+                    viewer,
+                    kind,
+                ) and text in event["value"]:
+                    return event
+
+        with patch.object(app, "ssh", new=AsyncMock(return_value="")):
+            burger, waffle = [
+                await app.connect_robot(
+                    {
+                        "name": host,
+                        "settings": {**target, "host": host},
+                        "client_id": client_id,
+                    }
+                )
+                for host in ("burger.local", "waffle.local")
+            ]
+        serial = {"device": self.device, "baud": 115200}
+        with patch.object(
+            app.asyncio, "create_subprocess_exec", side_effect=local_ssh
+        ), patch.object(
+            app, "load", return_value={**app.DEFAULTS, "host": "burger.local"}
+        ):
+            await app.start_robot_serial(burger["id"], serial)
+            await until(burger, "serial", "status", "Listening")
+            for conflict in (
+                app.start_robot_serial(burger["id"], serial),
+                app.serial_stream(serial),
+            ):
+                with self.assertRaises(HTTPException) as raised:
+                    await conflict
+                self.assertEqual(raised.exception.status_code, 409)
+            await app.start_robot_container(waffle["id"])
+            await until(waffle, "container", "data", "ready")
+        self.assertEqual(hosts, ["ubuntu@burger.local", "ubuntu@waffle.local"])
+        self.assertEqual(app.container_logs()[0]["target"], "ubuntu@waffle.local")
+        os.write(self.master, b"still here\n")
+        await until(burger, "serial", "data", "still here")
+        result = await asyncio.wait_for(app.disconnect_robot(burger["id"]), 6)
+        self.assertEqual(result, {"ok": True, "cleanup_errors": []})
+        await until(burger, "serial", "end")
+        self.assertEqual(termios.tcgetattr(self.slave), self.original)
+        self.assertIsNone(self.processes[1].returncode)
+        await events.aclose()
+        await asyncio.wait_for(asyncio.gather(*app.release_tasks), 6)
+        self.assertEqual(self.processes[1].returncode, 0)
+        self.assertEqual(app.robot_sessions, {})
+
+    async def test_disconnect_reports_viewer_cleanup_failure(self):
+        with patch.object(app, "ssh", new=AsyncMock(return_value="")):
+            robot = await app.connect_robot(
+                {
+                    "name": "Burger",
+                    "settings": {
+                        key: app.DEFAULTS[key] for key in app.ROBOT_TARGET_FIELDS
+                    },
+                }
+            )
+        app.robot_sessions[robot["id"]]["viewers"]["serial"] = {
+            "stop": asyncio.Event(),
+            "task": asyncio.create_task(asyncio.sleep(0)),
+            "cleanup_error": "remote cleanup may be delayed",
+        }
+        result = await app.disconnect_robot(robot["id"])
+        self.assertEqual(result["cleanup_errors"], ["remote cleanup may be delayed"])
+        self.assertEqual(await app.connected_robots(), [])
 
     async def test_container_failure_is_reported_and_partial_log_saved(self):
         iterator = await self.start_container_monitor(failure=True)
@@ -1559,7 +1911,7 @@ class SerialMonitorTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("docker exit 3" in error for error in errors), errors)
         path = self.container_log_dir / app.container_logs()[0]["name"]
         self.assertIn("Docker unavailable", path.read_text())
-        self.assertIsNone(app.container_session)
+        self.assertIsNone(app.profile_viewers.get("container"))
         await iterator.aclose()
 
     async def test_log_download_rejects_other_paths_and_symlinks(self):

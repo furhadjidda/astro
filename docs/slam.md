@@ -45,8 +45,8 @@ ros2 launch astro_slam rtabmap_rgbd.launch.py \
   robot_namespace:=robot1 camera_profile:=d455
 ```
 
-Alternatively, the workstation console's **RTAB-Map** tab starts and stops the
-same launch, saves session output and lets you download logs. It stores named
+Alternatively, connect to the robot in the workstation console and use its
+**RTAB-Map** tab, which starts and stops the same launch, saves session output and lets you download logs. It stores named
 databases under `~/.local/share/astro/rtabmap/<namespace>/`; reusing a session
 name reopens and modifies that database. See the
 [console guide](../tools/astro_web/README.md#rtab-map-rgb-d-tab).
@@ -237,7 +237,8 @@ bringup, save maps, or run Nav2. The optional `astro_slam/config/ekf.yaml` is a
 reference only and is not launched by `astro_slam`.
 
 The workstation web console can manage these launches, save an occupancy map,
-and start saved-map Nav2 for wheels-lifted bench testing. See the
+and start saved-map Nav2 for wheels-lifted bench testing. It can stay connected
+to several robots but runs one of these modes at a time across all of them. See the
 [workstation modes workflow](../tools/astro_web/README.md#workstation-mapping-and-navigation)
 for prerequisites, map storage, and safety limitations.
 

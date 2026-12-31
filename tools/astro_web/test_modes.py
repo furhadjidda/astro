@@ -127,6 +127,29 @@ class WorkstationModesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual((await self.manager.stop())["state"], "idle")
 
+    async def test_mode_is_bound_to_its_robot_session(self):
+        settings = {**self.settings, "user": "astro", "host": "burger.local"}
+        session = {"id": "r1", "name": "Burger", "closing": True}
+        with self.assertRaises(HTTPException) as closing:
+            await self.manager.start({"mode": "map"}, settings, session)
+        self.assertEqual(closing.exception.status_code, 409)
+        self.assertEqual(self.commands, [])
+        session["closing"] = False
+        await self.manager.start({"mode": "map"}, settings, session)
+        self.assertTrue(self.manager.owned_by("r1"))
+        self.assertFalse(self.manager.owned_by("r2"))
+        for owner in ("r2", None):
+            with self.assertRaises(HTTPException) as other:
+                await self.manager.stop(owner_id=owner)
+            self.assertEqual(other.exception.status_code, 409)
+            self.assertIn("Burger", other.exception.detail)
+        log = (self.data / "mode_logs" / self.manager.log_name).read_text()
+        self.assertIn("# Target: astro@burger.local\n", log)
+        while self.manager.state == "starting":
+            await asyncio.sleep(0.01)
+        self.assertEqual((await self.manager.stop(owner_id="r1"))["state"], "idle")
+        self.assertFalse(self.manager.owned_by("r1"))
+
     async def test_tuning_persists_per_model_and_is_locked_during_mode(self):
         parameters = mode_parameters.defaults("waffle")
         parameters.update(linear_speed=0.04, map_resolution=0.025, progress_time=20.0)

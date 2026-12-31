@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const script = fs.readFileSync(path.join(__dirname, "static/modes.js"), "utf8");
 
 function setup() {
-    const calls = [], elements = {};
+    const calls = [], elements = {}, base = "/api/robots/r1";
     const parameters = {
         linear_speed: 0.22, angular_speed: 2.84, linear_accel: 0.2, angular_accel: 0.5,
         progress_distance: 0.5, progress_time: 10, goal_distance: 0.25, goal_angle: 0.25,
@@ -22,7 +22,6 @@ function setup() {
         removeAttribute(name) { delete this[name]; },
     };
     const context = {
-        $: element,
         document: {createElement: () => ({
             textContent: "", value: "", children: [], style: {},
             append(item) { this.children.push(item); },
@@ -31,14 +30,14 @@ function setup() {
         api: async (url, options) => {
             calls.push([url, options]);
             if (url === "/api/maps") return {maps: ["lab"], directory: "/maps"};
-            if (url === "/api/modes/parameters") return {model: "burger", parameters};
+            if (url === `${base}/modes/parameters`) return {model: "burger", parameters};
             if (url === "/api/modes/logs") return [{name: "test.log", bytes: 42}];
-            if (url === "/api/modes") return {state: "idle", log: "<script>unsafe</script>"};
+            if (url === `${base}/modes`) return {state: "idle", log: "<script>unsafe</script>"};
             return {};
         },
-        setTimeout() {},
     };
     vm.runInNewContext(script, context);
+    Object.assign(context, context.createWorkstation({base, element, state: "connected"}));
     return {context, calls, elements, element};
 }
 
@@ -48,7 +47,7 @@ test("mapping selects the optional IMU and passes the chosen Distrobox", async (
     element("modeBox").value = "jazzy";
     await context.loadWorkstationParameters();
     await context.startWorkstationMode("map");
-    const body = calls.find(([url]) => url === "/api/modes/start")[1].body;
+    const body = calls.find(([url]) => url === "/api/robots/r1/modes/start")[1].body;
     assert.equal(body.mode, "map_imu");
     assert.equal(body.distrobox, "jazzy");
     assert.equal(body.parameter_model, "burger");
@@ -62,7 +61,7 @@ test("navigation passes the explicit map and bench confirmation", async () => {
     element("modeBench").checked = true;
     await context.loadWorkstationParameters();
     await context.startWorkstationMode("navigate");
-    const body = calls.find(([url]) => url === "/api/modes/start")[1].body;
+    const body = calls.find(([url]) => url === "/api/robots/r1/modes/start")[1].body;
     assert.equal(body.map, "lab");
     assert.equal(body.bench_ack, true);
 });
@@ -119,7 +118,7 @@ test("RTAB-Map starts with session settings and stops only its own mode", async 
     element("rtabmapOdometry").value = "wheel";
     element("rtabmapTransport").value = "compressed";
     await context.startRtabmap();
-    const body = calls.find(([url]) => url === "/api/modes/start")[1].body;
+    const body = calls.find(([url]) => url === "/api/robots/r1/modes/start")[1].body;
     assert.equal(body.mode, "rtabmap");
     assert.equal(body.session, "lab");
     assert.equal(body.camera_profile, "d455");
@@ -127,7 +126,7 @@ test("RTAB-Map starts with session settings and stops only its own mode", async 
     assert.equal(body.image_transport, "compressed");
     assert.equal(body.parameters, undefined);
     await context.stopRtabmap();
-    assert.ok(calls.some(([url]) => url === "/api/modes/rtabmap/stop"));
+    assert.ok(calls.some(([url]) => url === "/api/robots/r1/modes/rtabmap/stop"));
 });
 
 test("RTAB-Map session snapshot and output share the workstation mode lock", () => {
@@ -161,4 +160,30 @@ test("map names are inserted as text and no map is selected automatically", asyn
     await context.refreshWorkstationMaps();
     assert.equal(element("modeMap").children[1].textContent, "lab");
     assert.equal(element("modeMap").value, "");
+});
+
+test("another robot's mode locks the controls and names its owner", async () => {
+    const {context, element} = setup();
+    await context.loadWorkstationParameters();
+    context.renderWorkstationMode({
+        state: "idle", mode: null, log: "", snapshot: null,
+        blocked_by: {state: "running", mode: "navigate", owner: {id: "r2", name: "Waffle"}},
+    });
+    for (const id of ["modeStartMap", "modeStartNav", "modeStop", "modeSave", "rtabmapStart", "rtabmapStop"])
+        assert.equal(element(id).disabled, true, id);
+    assert.match(element("modeStatus").textContent, /Waffle owns the workstation mode \(navigate · running\)/);
+});
+
+test("a status requested before an action cannot overwrite its result", async () => {
+    const {context, element} = setup();
+    const api = context.api;
+    let release;
+    context.api = () => new Promise(resolve => { release = resolve; });
+    const stale = context.pollWorkstationMode();
+    context.api = async (url, options) => url.endsWith("/modes")
+        ? {state: "running", mode: "rtabmap"} : api(url, options);
+    await context.startRtabmap();
+    release({state: "idle"});
+    await stale;
+    assert.match(element("rtabmapStatus").textContent, /running/);
 });
