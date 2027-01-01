@@ -1,13 +1,15 @@
 const LOG_OUTPUT_LIMIT = 200000;
 const LOG_LINE_LIMIT = 5000;
 
-function createLogMonitor(prefix, endpoint, requestBody, lineClass) {
-    let controller = null;
+// One viewer of one robot. Output arrives through the page's shared robot stream.
+function createLogMonitor(robot, viewer, requestBody, lineClass) {
+    let active = false;
+    let following = true;
     let errorSeen = false;
     let outputLength = 0;
     let currentLine = null;
     let escape = "";
-    const element = suffix => $(prefix + suffix);
+    const element = suffix => robot.element(viewer + suffix);
     const colorLine = line => { line.className = lineClass(line.textContent); };
 
     function clear() {
@@ -19,7 +21,9 @@ function createLogMonitor(prefix, endpoint, requestBody, lineClass) {
 
     function append(text) {
         const output = element("Output");
-        const follow = output.scrollHeight - output.scrollTop - output.clientHeight <= 2;
+        // A hidden output has no height; keep its last follow state until it is shown.
+        if (output.clientHeight)
+            following = output.scrollHeight - output.scrollTop - output.clientHeight <= 2;
         text = escape + text;
         escape = "";
         const incomplete = text.match(/\x1b(?:\[[0-9;]*)?$/);
@@ -55,7 +59,18 @@ function createLogMonitor(prefix, endpoint, requestBody, lineClass) {
                 outputLength -= excess;
             }
         }
-        if (follow) output.scrollTop = output.scrollHeight;
+        shown();
+    }
+
+    function shown() {
+        if (following) element("Output").scrollTop = element("Output").scrollHeight;
+    }
+
+    function finish() {
+        active = false;
+        element("Start").disabled = false;
+        element("Stop").disabled = true;
+        refreshLogs();
     }
 
     function message(update) {
@@ -68,118 +83,92 @@ function createLogMonitor(prefix, endpoint, requestBody, lineClass) {
             element("Status").textContent = update.value;
         } else if (update.type === "log") {
             element("LogMessage").textContent = `Saving session to ${update.value}`;
-        } else if (update.type === "end" && !errorSeen) {
-            element("Status").textContent = update.value;
+        } else if (update.type === "end") {
+            if (!errorSeen) element("Status").textContent = update.value;
+            finish();
         }
     }
 
     async function refreshLogs() {
         try {
-            const logs = await api(`${endpoint}/logs`);
+            const logs = await api(`/api/${viewer}/logs`);
             const list = element("Logs");
             list.textContent = "";
             for (const log of logs) {
                 const row = document.createElement("p");
                 const link = document.createElement("a");
-                link.textContent = `${log.name} (${log.bytes} bytes)`;
-                link.href = `${endpoint}/logs/${encodeURIComponent(log.name)}`;
+                link.textContent = `${log.target ? log.target + " · " : ""}${log.name} (${log.bytes} bytes)`;
+                link.href = `/api/${viewer}/logs/${encodeURIComponent(log.name)}`;
                 link.download = log.name;
                 link.style.color = "var(--accent)";
                 row.append(link);
                 list.append(row);
             }
             element("LogsStatus").textContent = logs.length ?
-                "Newest 100 logs shown. Downloaded active logs may be incomplete." : "No saved logs yet.";
+                "Newest 100 logs from all robots shown. Downloaded active logs may be incomplete." : "No saved logs yet.";
         } catch (error) {
             element("LogsStatus").textContent = `Could not load saved logs: ${error.message}`;
         }
     }
 
+    function fail(text) {
+        errorSeen = true;
+        element("Status").textContent = `Error: ${text}`;
+    }
+
     async function start() {
-        if (controller) return;
-        const active = new AbortController();
-        controller = active;
+        if (active) return;
+        active = true;
         errorSeen = false;
         element("Start").disabled = true;
         element("Status").textContent = "Connecting...";
         element("LogMessage").textContent = "Preparing session log...";
         try {
-            const response = await fetch(`${endpoint}/stream`, {
-                method: "POST",
-                headers: {"Content-Type": "application/json", "X-Astro-Request": "1"},
-                body: JSON.stringify(requestBody()),
-                signal: active.signal,
-            });
-            if (!response.ok) {
-                const result = await response.json();
-                throw Error(result.detail || `HTTP ${response.status}`);
-            }
-            element("Stop").disabled = false;
-            const reader = response.body.getReader(), decoder = new TextDecoder();
-            let pending = "", ended = false;
-            while (true) {
-                const {value, done} = await reader.read();
-                if (done) break;
-                pending += decoder.decode(value, {stream: true});
-                let newline;
-                while ((newline = pending.indexOf("\n")) !== -1) {
-                    const line = pending.slice(0, newline);
-                    pending = pending.slice(newline + 1);
-                    if (!line) continue;
-                    const update = JSON.parse(line);
-                    message(update);
-                    if (update.type === "end") ended = true;
-                }
-            }
-            if (!ended) throw Error("Log stream disconnected; remote cleanup may be delayed");
+            await api(`${robot.base}/${viewer}/start`, J("POST", requestBody()));
+            if (active) element("Stop").disabled = false;
         } catch (error) {
-            if (error.name !== "AbortError") {
-                errorSeen = true;
-                element("Status").textContent = `Error: ${error.message}`;
-            }
-        } finally {
-            if (controller === active) controller = null;
-            element("Start").disabled = false;
-            element("Stop").disabled = true;
-            refreshLogs();
+            fail(error.message);
+            finish();
         }
     }
 
     async function stop() {
-        if (!controller) return;
+        if (!active) return;
         element("Stop").disabled = true;
         element("Status").textContent = "Stopping...";
         try {
-            await api(`${endpoint}/stop`, {method: "POST"});
+            await api(`${robot.base}/${viewer}/stop`, {method: "POST"});
         } catch (error) {
-            errorSeen = true;
-            element("Status").textContent = `Error: ${error.message}`;
-            if (controller) element("Stop").disabled = false;
+            fail(error.message);
+            if (active) element("Stop").disabled = false;
         }
     }
 
-    window.addEventListener("pagehide", () => controller?.abort());
-    window.addEventListener("DOMContentLoaded", refreshLogs);
-    return {clear, message, start, stop, refreshLogs};
+    function lost(reason) {
+        if (active) {
+            fail(`${reason}; remote cleanup may be delayed`);
+            active = false;
+        }
+        element("Start").disabled = element("Stop").disabled = true;
+    }
+
+    return {clear, message, start, stop, lost, shown, refreshLogs, isActive: () => active};
 }
 
-const serialMonitor = createLogMonitor("serial", "/api/serial",
-    () => ({device: $("serialDevice").value, baud: Number($("serialBaud").value)}),
-    text => text.includes("err") ? "serial-err" :
-        text.includes("dbg") ? "serial-dbg" :
-        text.includes("inf") ? "serial-inf" : "");
-const containerMonitor = createLogMonitor("container", "/api/container", () => ({}),
-    text => /\[(?:ERROR|FATAL)\]/i.test(text) ? "serial-err" :
-        /\[WARN(?:ING)?\]/i.test(text) ? "serial-inf" :
-        /\[DEBUG\]/i.test(text) ? "serial-dbg" :
-        /\[INFO\]/i.test(text) ? "log-info" : "");
-
-function clearSerial() { serialMonitor.clear(); }
-function serialMessage(message) { serialMonitor.message(message); }
-function startSerial() { return serialMonitor.start(); }
-function stopSerial() { return serialMonitor.stop(); }
-function refreshSerialLogs() { return serialMonitor.refreshLogs(); }
-function clearContainerLogs() { containerMonitor.clear(); }
-function startContainerLogs() { return containerMonitor.start(); }
-function stopContainerLogs() { return containerMonitor.stop(); }
-function refreshContainerLogs() { return containerMonitor.refreshLogs(); }
+function createRobotMonitors(robot) {
+    return {
+        serial: createLogMonitor(robot, "serial",
+            () => ({
+                device: robot.element("serialDevice").value,
+                baud: Number(robot.element("serialBaud").value),
+            }),
+            text => text.includes("err") ? "serial-err" :
+                text.includes("dbg") ? "serial-dbg" :
+                text.includes("inf") ? "serial-inf" : ""),
+        container: createLogMonitor(robot, "container", () => ({}),
+            text => /\[(?:ERROR|FATAL)\]/i.test(text) ? "serial-err" :
+                /\[WARN(?:ING)?\]/i.test(text) ? "serial-inf" :
+                /\[DEBUG\]/i.test(text) ? "serial-dbg" :
+                /\[INFO\]/i.test(text) ? "log-info" : ""),
+    };
+}

@@ -1,0 +1,6 @@
+# Failed global time sync left image stamps about 71.6 minutes (32-bit
+# microseconds) behind. Turning it off uses the camera clock, which drifts from
+# the robot clock. These settings do not stop the UVC control timeouts.
+depth_module.global_time_enabled: false
+rgb_camera.global_time_enabled: false
+depth_module.thermal_compensation: false

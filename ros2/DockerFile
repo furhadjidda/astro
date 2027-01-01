@@ -33,8 +33,14 @@ FROM builder AS overlay-baseline-check
 COPY --from=overlay-baseline /install/ /baseline-install/
 COPY --from=overlay-baseline /runtime-lib/ /baseline-runtime-lib/
 RUN diff -qr /ws/install /baseline-install \
-    && for lib in /baseline-runtime-lib/librealsense2.so*; do \
-         test -e "$lib" && cmp "$lib" "/opt/ros/jazzy/lib/${lib##*/}" || exit 1; \
+    && shopt -s nullglob \
+    && libs=(/baseline-runtime-lib/librealsense2.so* /baseline-runtime-lib/*/librealsense2.so*) \
+    && { ((${#libs[@]})) || { echo "RealSense SDK libraries are missing from the baseline." >&2; exit 1; }; } \
+    && for lib in "${libs[@]}"; do \
+         test -e "$lib" || { echo "Missing or broken baseline library: $lib" >&2; exit 1; }; \
+         relative="${lib#/baseline-runtime-lib/}"; \
+         cmp "$lib" "/opt/ros/jazzy/lib/$relative" \
+           || { echo "RealSense SDK library differs from baseline: $relative" >&2; exit 1; }; \
        done \
     && dpkg-query -W -f='${binary:Package} ${Version}\n' | LC_ALL=C sort > /baseline-packages.txt
 

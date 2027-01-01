@@ -11,7 +11,7 @@ const fields = html.slice(html.indexOf("const GROUPS="), html.indexOf("\nfunctio
 const namespaceSync = html.slice(html.indexOf("const MODEL_NAMESPACES="), html.indexOf("const MODEL_IMAGES="));
 const read = html.slice(html.indexOf("const readS="), html.indexOf(";async function saveS()"));
 const build = html.slice(html.indexOf("function buildForm()"), html.indexOf("const readS="));
-const namedProfiles = html.slice(html.indexOf("let profiles=[];"), html.indexOf("\nlet versionEpoch="));
+const namedProfiles = "const renderRobotProfiles=()=>{};" + html.slice(html.indexOf("let profiles=[];"), html.indexOf("\nlet conf=null;"));
 const firmwareUI = html.slice(html.indexOf("let conf=null;"), html.indexOf("async function refreshConsoleVersion()"));
 
 function setup(failSave) {
@@ -30,8 +30,6 @@ function setup(failSave) {
             return {id: "job1"};
         },
         follow: id => calls.push(["follow", id]),
-        clearVersions: () => {},
-        refreshVersions: () => {},
         diagnosticTargetKey: settings => JSON.stringify([settings.user, settings.host, settings.remote_dir]),
         startDiagnostics: () => calls.push(["startDiagnostics"]),
     };
@@ -65,7 +63,6 @@ test("saving a changed target restarts diagnostics", async () => {
         api: async (_url, options) => options.body,
         diagnosticTargetKey: settings => JSON.stringify([settings.user, settings.host, settings.remote_dir]),
         startDiagnostics: () => calls.push("restart"),
-        clearVersions() {}, refreshVersions() {},
     };
     vm.runInNewContext(`let S={user:'astro',host:'old.local',remote_dir:'astro'}; ${save} globalThis.save=saveS;`, context);
     assert.equal(await context.save(), true);
@@ -81,13 +78,15 @@ test("legacy visualization controls are not included in the deployment form", ()
     assert.doesNotMatch(html, /section id="video"|api\/video\//);
 });
 
-test("the RealSense checkbox is included in the saved profile", () => {
+test("the RealSense checkbox and mode are included in the saved profile", () => {
     const elements = {};
     const context = {$: id => elements[id] ||= {value: "", checked: false}};
     vm.runInNewContext(`${fields} ${read}; globalThis.readProfile=readS;`, context);
     assert.equal(context.readProfile().realsense, false);
     elements.s_realsense.checked = true;
+    elements.s_realsense_mode.value = "rgbd";
     assert.equal(context.readProfile().realsense, true);
+    assert.equal(context.readProfile().realsense_mode, "rgbd");
 });
 
 test("the robot model selects its namespace default without replacing a custom namespace", () => {
@@ -106,18 +105,20 @@ test("deployment fields are grouped without losing profile values", () => {
     assert.equal(new Set(keys).size, keys.length);
     assert.deepEqual([...keys].sort(), [
         "domain_id", "firmware_device", "flash",
-        "host", "lidar", "model", "namespace", "oak", "oak_mode",
-        "realsense", "transport", "udp_port", "user",
+        "host", "lidar", "model", "namespace", "oak", "oak_mode", "publish_odom_tf",
+        "realsense", "realsense_mode", "transport", "udp_port", "user",
     ].sort());
     assert.doesNotMatch(html, /Paths and build/);
     const byTitle = Object.fromEntries(context.groups.map(group => [group.title, group.fields.map(field => field[0])]));
     assert.deepEqual([...byTitle["OAK-D camera"]], ["oak", "oak_mode"]);
-    assert.deepEqual([...byTitle["RealSense camera"]], ["realsense"]);
+    assert.deepEqual([...byTitle["RealSense camera"]], ["realsense", "realsense_mode"]);
+    assert.deepEqual([...byTitle["Odometry TF"]], ["publish_odom_tf"]);
     assert.deepEqual([...byTitle["micro-ROS"]], ["transport", "udp_port", "domain_id"]);
     elements.s_udp_port = {value: "9999"};
     const profile = context.readProfile();
     assert.equal(profile.udp_port, 9999);
     assert.equal(profile.oak, true);
+    assert.equal(profile.publish_odom_tf, true);
     assert.equal(profile.oak_mode, "custom");
     assert.equal(profile.host, "custom");
 });
@@ -129,6 +130,7 @@ test("named profiles display model and namespace and load the selected robot", a
     ];
     const elements = {
         savedProfiles: {value: "", children: [], replaceChildren() { this.children = []; }, append(child) { this.children.push(child); }},
+        deleteProfile: {disabled: true},
         profileName: {value: ""},
         profileMessage: {}, sm: {}, conn: {}, cf: {}, cp: {}, cm: {},
     };
@@ -144,8 +146,6 @@ test("named profiles display model and namespace and load the selected robot", a
         confirm: () => true,
         buildForm: () => calls.push(["buildForm"]),
         showIgnoredOptions: () => {},
-        clearVersions: () => {},
-        refreshVersions: () => {},
         diagnosticTargetKey: settings => JSON.stringify([settings.user, settings.host, settings.remote_dir]),
         startDiagnostics: () => calls.push(["startDiagnostics"]),
     };
@@ -159,6 +159,38 @@ test("named profiles display model and namespace and load the selected robot", a
     assert.equal(elements.profileName.value, "Lab");
     assert.equal(calls[2][0], "startDiagnostics");
     assert.equal(calls[3][0], "buildForm");
+});
+
+test("deleting a named profile requires confirmation and refreshes the list", async () => {
+    const elements = {
+        savedProfiles: {value: "1", replaceChildren() {}, append() {}},
+        deleteProfile: {disabled: false},
+        profileMessage: {},
+    };
+    const calls = [];
+    let confirmed = false;
+    const context = {
+        document: {createElement: () => ({})},
+        $: id => elements[id],
+        api: async (url, options) => {
+            calls.push([url, options]);
+            return options?.method === "DELETE" ? {deleted: true} : [];
+        },
+        confirm: () => confirmed,
+    };
+    vm.runInNewContext(`${namedProfiles}; profiles=[{id:'1',name:'Lab',settings:{model:'waffle',namespace:'robot1'}}]; globalThis.remove=deleteNamedProfile;`, context);
+
+    await context.remove();
+    assert.equal(calls.length, 0);
+
+    confirmed = true;
+    await context.remove();
+    assert.equal(calls[0][0], "/api/profiles/1");
+    assert.equal(calls[0][1].method, "DELETE");
+    assert.equal(calls[1][0], "/api/profiles");
+    assert.equal(elements.savedProfiles.value, "");
+    assert.equal(elements.deleteProfile.disabled, true);
+    assert.equal(elements.profileMessage.textContent, "Named profile deleted; active deployment settings unchanged");
 });
 
 test("a failed profile load leaves the current form unchanged", async () => {
@@ -202,10 +234,11 @@ test("active legacy settings show the defaults warning", () => {
 });
 
 test("building a loaded profile preserves its custom namespace", () => {
-    const elements = {form: {innerHTML: "", append() {}}, firmwareTemplate: {content: {cloneNode: () => ({})}}, legacyWarning: {}};
+    const elements = {deployTarget: {}, form: {innerHTML: "", append() {}}, firmwareTemplate: {content: {cloneNode: () => ({})}}, legacyWarning: {}};
     const context = {
         $: id => elements[id],
         showHardwareImage: () => {},
+        readS: () => ({user: "astro", host: "deploy.local", model: "burger", namespace: "robot1"}),
         document: {createElement: () => ({
             set innerHTML(value) {
                 for (const match of value.matchAll(/id="([^"]+)"/g)) {
@@ -219,13 +252,14 @@ test("building a loaded profile preserves its custom namespace", () => {
     vm.runInNewContext(`let S={model:'burger',namespace:'robot1'}; ${fields} ${build}; globalThis.build=buildForm;`, context);
     context.build();
     assert.equal(elements.s_namespace.value, "robot1");
+    assert.match(elements.deployTarget.textContent, /astro@deploy\.local · burger · robot1/);
 });
 
 test("saving a duplicate profile requires confirmation before overwriting", async () => {
     const settings = {model: "burger", namespace: "robot1", host: "new.local"};
     const elements = {profileName: {value: " Lab "}, profileMessage: {}, savedProfiles: {
         value: "", replaceChildren() {}, append() {},
-    }};
+    }, deleteProfile: {disabled: true}};
     const calls = [];
     let confirmed = false;
     const context = {
@@ -309,7 +343,7 @@ test("deployment timer renders streamed elapsed time and freezes on completion",
             addEventListener(_name, listener) { this.state = listener; }
             close() { this.closed = true; }
         },
-        clearVersions() {}, refreshVersions() {},
+        refreshRobots() {}, refreshOverlay() {},
     };
     vm.runInNewContext(`let job='job1'; ${code}; globalThis.follow=follow; globalThis.format=formatElapsed;`, context);
     assert.equal(context.format(3666), "1:01:06");
@@ -322,4 +356,54 @@ test("deployment timer renders streamed elapsed time and freezes on completion",
     assert.equal(elements.elapsed.textContent, "Elapsed: 01:02");
     assert.equal(elements.ph.textContent, "Completed");
     assert.equal(source.closed, true);
+});
+
+test("quick deploy submits the selected package and starts its timer", async () => {
+    const {start, calls, elements} = setup(false);
+    await start("overlay-deploy?package=robot_bringup");
+    assert.equal(calls[1][0], "/api/run/overlay-deploy?package=robot_bringup");
+    assert.equal(elements.elapsed.textContent, "Elapsed: 00:00");
+});
+
+test("quick deploy requires a package selection", async () => {
+    const code = html.slice(html.indexOf("function runOverlay()"), html.indexOf("\nasync function run(a)"));
+    const elements = {overlayPackage: {value: ""}, overlayStatus: {}};
+    const calls = [];
+    const context = {$: id => elements[id], run: action => calls.push(action)};
+    vm.runInNewContext(`${code}; globalThis.start=runOverlay;`, context);
+    context.start();
+    assert.equal(calls.length, 0);
+    assert.match(elements.overlayStatus.textContent, /Select the package/);
+    elements.overlayPackage.value = "robot_bringup";
+    context.start();
+    assert.equal(calls[0], "overlay-deploy?package=robot_bringup");
+});
+
+test("reopening detects saved setup and explains incomplete setup without launching a job", async () => {
+    const code = html.slice(html.indexOf("async function refreshOverlay()"), html.indexOf("\nfunction runOverlay()"));
+    const elements = {
+        overlayPackage: {value: "robot_bringup", replaceChildren() {}},
+        overlayDeploy: {}, overlayReset: {}, overlayStatus: {},
+    };
+    let state = {
+        packages: ["robot_bringup"], baseline: "2026-12-31T12:00:00Z",
+        deployed: ["robot_bringup"], message: "Saved setup found. No setup needed.",
+    };
+    const context = {
+        $: id => elements[id],
+        Option: class {},
+        api: async url => {
+            assert.equal(url, "/api/overlay");
+            return state;
+        },
+    };
+    vm.runInNewContext(`${code}; globalThis.refresh=refreshOverlay;`, context);
+    await context.refresh();
+    assert.equal(elements.overlayDeploy.disabled, false);
+    assert.equal(elements.overlayReset.disabled, false);
+    assert.match(elements.overlayStatus.textContent, /No setup needed/);
+    state = {...state, baseline: null, message: "Previous setup did not finish."};
+    await context.refresh();
+    assert.equal(elements.overlayDeploy.disabled, true);
+    assert.equal(elements.overlayStatus.textContent, state.message);
 });

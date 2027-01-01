@@ -5,9 +5,8 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const html = fs.readFileSync(path.join(__dirname, "static/index.html"), "utf8");
-const images = html.slice(html.indexOf("const MODEL_IMAGES="), html.indexOf("\nfunction buildForm()"));
-const code = html.slice(html.indexOf("let versionEpoch=0"), html.indexOf("\nconst gb="));
-const consoleVersion = html.slice(html.indexOf("async function refreshConsoleVersion()"), html.indexOf("refreshConsoleVersion();api("));
+const {robotConsole} = require("./robot_console_fixture.js");
+const consoleVersion = html.slice(html.indexOf("async function refreshConsoleVersion()"), html.indexOf("refreshConsoleVersion();tab("));
 
 test("console version displays independently and reports lookup errors", async () => {
     const element = {};
@@ -28,54 +27,42 @@ test("console version displays independently and reports lookup errors", async (
     assert.equal(element.title, "version unavailable");
 });
 
-test("versions update independently and outdated requests cannot overwrite them", async () => {
-    const elements = {};
+const model = value => ({value, detail: value ? null : "Offline"});
+
+test("versions stay with their robot and outdated requests cannot overwrite them", async () => {
+    const {context, add} = robotConsole();
+    const first = add("a", "Burger"), second = add("b", "Waffle");
     const pending = [];
-    const context = {
-        $: id => elements[id] ||= {removeAttribute(name) { delete this[name]; }},
-        api: () => new Promise(resolve => pending.push(resolve)),
-    };
-    vm.runInNewContext(`${images} ${code}; globalThis.refresh=refreshVersions; globalThis.clear=clearVersions`, context);
-    const old = context.refresh();
-    context.clear();
-    const current = context.refresh();
-    pending[1]({pi: {version: "1.2.3"}, rak: {version: null, detail: "Offline"}, model: {value: "burger"}});
+    context.api = url => new Promise(resolve => pending.push({url, resolve}));
+    const old = context.refreshRobotVersions(first);
+    const current = context.refreshRobotVersions(first);
+    const other = context.refreshRobotVersions(second);
+    assert.deepEqual(pending.map(item => item.url),
+        ["/api/robots/a/versions", "/api/robots/a/versions", "/api/robots/b/versions"]);
+    pending[2].resolve({pi: {version: "3.0.0"}, rak: {version: "3.1.0"}, model: model("waffle")});
+    await other;
+    pending[1].resolve({pi: {version: "1.2.3"}, rak: {version: null, detail: "No board"}, model: model("burger")});
     await current;
-    pending[0]({pi: {version: "0.1.0"}, rak: {version: "0.1.0"}, model: {value: "waffle"}});
+    pending[0].resolve({pi: {version: "0.1.0"}, rak: {version: "0.1.0"}, model: model("waffle")});
     await old;
-    assert.equal(elements.piVersion.textContent, "Pi: 1.2.3");
-    assert.equal(elements.rakVersion.textContent, "RAK: unknown");
-    assert.equal(elements.rakVersion.title, "Offline");
-    assert.equal(elements.robotModel.textContent, "Model: burger");
-    assert.equal(elements.identifiedModelImage.src, "/images/burger.png");
-    assert.equal(elements.identifiedModelImage.alt, "Burger robot");
-    assert.equal(elements.identifiedModelImage.hidden, false);
+    assert.equal(first.element("piVersion").textContent, "Pi: 1.2.3");
+    assert.equal(first.element("rakVersion").textContent, "RAK: unknown");
+    assert.equal(first.element("rakVersion").title, "No board");
+    assert.equal(first.element("identifiedModelImage").src, "/images/burger.png");
+    assert.equal(second.element("piVersion").textContent, "Pi: 3.0.0");
+    assert.equal(second.element("identifiedModelImage").src, "/images/waffle.png");
 });
 
-test("failed refresh clears previously displayed versions", async () => {
-    const elements = {};
-    const context = {
-        $: id => elements[id] ||= {removeAttribute(name) { delete this[name]; }},
-        api: async () => { throw Error("Robot unavailable"); },
-    };
-    vm.runInNewContext(`${images} ${code}; globalThis.refresh=refreshVersions`, context);
-    await context.refresh();
-    assert.equal(elements.piVersion.textContent, "Pi: unknown");
-    assert.equal(elements.rakVersion.textContent, "RAK: unknown");
-    assert.equal(elements.rakVersion.title, "Robot unavailable");
-    assert.equal(elements.robotModel.textContent, "Model: unknown");
-    assert.equal(elements.robotModel.title, "Robot unavailable");
-    assert.equal(elements.identifiedModelImage.hidden, true);
-});
-
-test("running model image changes and clears when the model becomes unknown", () => {
-    const elements = {};
-    const context = {$: id => elements[id] ||= {removeAttribute(name) { delete this[name]; }}};
-    vm.runInNewContext(`${images} ${code}; globalThis.show=showModel`, context);
-    context.show({value: "waffle"});
-    assert.equal(elements.identifiedModelImage.src, "/images/waffle.png");
-    context.show({value: null, detail: "Offline"});
-    assert.equal(elements.identifiedModelImage.hidden, true);
-    assert.equal(elements.identifiedModelImage.src, undefined);
-    assert.equal(elements.identifiedModel.title, "Offline");
+test("a failed version refresh clears the previous values", async () => {
+    const {context, add} = robotConsole();
+    const robot = add("a", "Burger");
+    context.api = async () => ({pi: {version: "1.2.3"}, rak: {version: "1.2.3"}, model: model("burger")});
+    await context.refreshRobotVersions(robot);
+    context.api = async () => { throw Error("Robot unavailable"); };
+    await context.refreshRobotVersions(robot);
+    assert.equal(robot.element("piVersion").textContent, "Pi: unknown");
+    assert.equal(robot.element("rakVersion").title, "Robot unavailable");
+    assert.equal(robot.element("robotModel").textContent, "Model: unknown");
+    assert.equal(robot.element("identifiedModelImage").hidden, true);
+    assert.equal(robot.element("identifiedModelImage").src, undefined);
 });

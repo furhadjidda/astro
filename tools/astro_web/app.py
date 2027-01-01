@@ -4,6 +4,7 @@ import asyncio
 import io
 import ipaddress
 import json
+import logging
 import os
 import re
 import shlex
@@ -15,6 +16,8 @@ from asyncio.subprocess import PIPE, STDOUT
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from types import MappingProxyType
+from xml.etree import ElementTree
 
 import mode_parameters
 import modes
@@ -44,6 +47,8 @@ DEFAULTS = {
     "oak": False,
     "oak_mode": "rgb",
     "realsense": False,
+    "realsense_mode": "rgb",
+    "publish_odom_tf": True,
     "foxglove": False,
     "domain_id": 10,
     "video_port": 8080,
@@ -63,13 +68,17 @@ HOST_RE, USER_RE, TOPIC_RE, NAMESPACE_RE = (
 )
 FIRMWARE_DEVICES = {"/dev/rak_19007_esp32s3", "/dev/rak_19001_esp32s3"}
 workstation_modes = modes.ModeManager()
+logger = logging.getLogger("uvicorn.error")
 
 
 @asynccontextmanager
 async def lifespan(_app):
     yield
-    await workstation_modes.stop()
-    await asyncio.gather(stop_serial_session(), stop_container_session())
+    try:
+        await workstation_modes.stop()
+    finally:
+        for error in await stop_all_viewers():
+            logger.warning("Viewer cleanup: %s", error)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -177,6 +186,10 @@ def validate_firmware_selection(settings: dict):
         raise HTTPException(400, "robot model must be burger or waffle")
     if not isinstance(settings["realsense"], bool):
         raise HTTPException(400, "RealSense setting must be true or false")
+    if settings["realsense_mode"] not in ("rgb", "rgbd"):
+        raise HTTPException(400, "RealSense mode must be rgb or rgbd")
+    if not isinstance(settings["publish_odom_tf"], bool):
+        raise HTTPException(400, "odometry TF setting must be true or false")
 
 
 def validate_settings(s: dict):
@@ -207,6 +220,14 @@ def put_settings(body: dict):
 
 def read_profiles():
     return json.loads(PROFILES.read_text()) if PROFILES.exists() else []
+
+
+def write_profiles(profiles):
+    fd = os.open(PROFILES, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w") as profile_file:
+        os.fchmod(profile_file.fileno(), 0o600)
+        os.ftruncate(profile_file.fileno(), 0)
+        profile_file.write(json.dumps(profiles, indent=2))
 
 
 @app.get("/api/profiles")
@@ -265,17 +286,31 @@ def save_profile(body: dict):
         profiles.append(profile)
     if firmware is not None:
         profile["firmware"] = firmware
-    fd = os.open(PROFILES, os.O_WRONLY | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "w") as profile_file:
-        os.fchmod(profile_file.fileno(), 0o600)
-        os.ftruncate(profile_file.fileno(), 0)
-        profile_file.write(json.dumps(profiles, indent=2))
+    write_profiles(profiles)
     return profile
 
 
+@app.delete("/api/profiles/{profile_id}")
+def delete_profile(profile_id: str):
+    profiles = read_profiles()
+    profile_index = next(
+        (
+            index
+            for index, profile in enumerate(profiles)
+            if profile["id"] == profile_id
+        ),
+        None,
+    )
+    if profile_index is None:
+        raise HTTPException(404, "profile not found")
+    del profiles[profile_index]
+    write_profiles(profiles)
+    return {"deleted": True}
+
+
 # ---------------------------------------------------------------- SSH helpers
-async def ssh(cmd, timeout=20, ok_codes=(0,)):
-    s = load()
+async def ssh(cmd, timeout=20, ok_codes=(0,), settings=None):
+    s = load() if settings is None else settings
     p = await asyncio.create_subprocess_exec(
         "ssh",
         "-o",
@@ -300,6 +335,261 @@ async def ssh(cmd, timeout=20, ok_codes=(0,)):
     return o.decode()
 
 
+ROBOT_TARGET_FIELDS = (
+    "host",
+    "user",
+    "model",
+    "namespace",
+    "domain_id",
+    "firmware_device",
+)
+PI_SERIAL_COMMAND = (
+    "cat /sys/firmware/devicetree/base/serial-number 2>/dev/null || true"
+)
+robot_sessions = {}
+connecting_hosts = set()
+# One entry per open console page. Browsers allow only about six connections per
+# host, so a page receives every viewer's output through a single stream.
+pages = {}
+release_tasks = set()
+
+
+def host_key(host):
+    return host.lower().rstrip(".")
+
+
+def robot_session(session_id):
+    session = robot_sessions.get(session_id)
+    if session is None:
+        raise HTTPException(404, "robot session not found; connect to the robot again")
+    if session["closing"]:
+        raise HTTPException(409, "this robot is disconnecting")
+    return session
+
+
+def robot_session_info(session):
+    mode = (
+        workstation_modes.active_summary()
+        if workstation_modes.owned_by(session["id"])
+        else None
+    )
+    return {
+        "id": session["id"],
+        "name": session["name"],
+        "client_id": session["client_id"],
+        "mode": {"state": mode["state"], "mode": mode["mode"]} if mode else None,
+        "settings": {key: session["settings"][key] for key in ROBOT_TARGET_FIELDS},
+    }
+
+
+def require_page(client_id):
+    if not isinstance(client_id, str) or client_id not in pages:
+        raise HTTPException(409, "console page connection closed; reload the page")
+    return pages[client_id]
+
+
+def robot_target(body):
+    """Validate a saved or manual target without touching the active settings."""
+    profile_id = body.get("profile_id")
+    if profile_id is not None:
+        profile = next((p for p in read_profiles() if p["id"] == profile_id), None)
+        if profile is None:
+            raise HTTPException(404, "profile not found")
+        name = profile["name"]
+        settings = normalize_settings(profile["settings"])
+    else:
+        name = body.get("name")
+        target = body.get("settings")
+        if (
+            not isinstance(target, dict)
+            or not set(ROBOT_TARGET_FIELDS) <= target.keys()
+        ):
+            raise HTTPException(400, "all robot target fields are required")
+        settings = normalize_settings({key: target[key] for key in ROBOT_TARGET_FIELDS})
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or len(name.strip()) > 100
+        or not name.strip().isprintable()
+    ):
+        raise HTTPException(
+            400, "robot name must be between 1 and 100 printable characters"
+        )
+    if any(not isinstance(settings[key], str) for key in ("host", "user", "namespace")):
+        raise HTTPException(400, "host, user, and namespace must be strings")
+    validate_settings(settings)
+    if not all(
+        pattern.fullmatch(settings[key])
+        for key, pattern in (
+            ("host", HOST_RE),
+            ("user", USER_RE),
+            ("namespace", NAMESPACE_RE),
+        )
+    ):
+        raise HTTPException(400, "invalid host, user, or namespace")
+    if type(settings["domain_id"]) is not int or not 0 <= settings["domain_id"] <= 232:
+        raise HTTPException(400, "ROS domain ID must be an integer from 0 to 232")
+    return name.strip(), MappingProxyType(
+        {key: settings[key] for key in (*ROBOT_TARGET_FIELDS, "remote_dir")}
+    )
+
+
+@app.get("/api/robots")
+async def connected_robots():
+    return [
+        robot_session_info(session)
+        for session in robot_sessions.values()
+        if not session["closing"]
+    ]
+
+
+@app.post("/api/robots")
+async def connect_robot(body: dict):
+    client_id = body.get("client_id")
+    if client_id is not None:
+        require_page(client_id)
+    name, settings = robot_target(body)
+    host = host_key(settings["host"])
+    if host in connecting_hosts:
+        raise HTTPException(409, "a connection to this host is already in progress")
+    for session in robot_sessions.values():
+        if host_key(session["settings"]["host"]) == host:
+            raise HTTPException(
+                409,
+                f"{session['name']} is still disconnecting from this host; retry shortly"
+                if session["closing"]
+                else f"{session['name']} already has a session for this host",
+            )
+    connecting_hosts.add(host)
+    try:
+        output = await ssh(PI_SERIAL_COMMAND, timeout=10, settings=settings)
+        pi_serial = output.strip("\0 \r\n") or None
+        for session in robot_sessions.values():
+            if pi_serial and session["pi_serial"] == pi_serial:
+                raise HTTPException(
+                    409,
+                    f"this is the same Raspberry Pi as {session['name']} "
+                    f"({session['settings']['host']})",
+                )
+        if client_id is not None:
+            require_page(client_id)
+        session = {
+            "id": uuid.uuid4().hex,
+            "name": name,
+            "settings": settings,
+            "pi_serial": pi_serial,
+            "client_id": client_id,
+            "closing": False,
+            "viewers": {},
+            "diagnostics": set(),
+        }
+        robot_sessions[session["id"]] = session
+        return robot_session_info(session)
+    finally:
+        connecting_hosts.discard(host)
+
+
+@app.post("/api/robots/{session_id}/attach")
+async def attach_robot(session_id: str, body: dict):
+    session = robot_session(session_id)
+    client_id = body.get("client_id")
+    require_page(client_id)
+    session["client_id"] = client_id
+    errors = await stop_viewers(session["viewers"])
+    return {**robot_session_info(session), "cleanup_errors": errors}
+
+
+async def close_robot_session(session):
+    session["closing"] = True
+    try:
+        for process in list(session["diagnostics"]):
+            if process.returncode is None:
+                process.kill()
+        return await stop_viewers(session["viewers"])
+    finally:
+        robot_sessions.pop(session["id"], None)
+
+
+@app.delete("/api/robots/{session_id}")
+async def disconnect_robot(session_id: str):
+    session = robot_session(session_id)
+    if workstation_modes.owned_by(session_id):
+        raise HTTPException(
+            409, "stop this robot's workstation mode before disconnecting"
+        )
+    return {"ok": True, "cleanup_errors": await close_robot_session(session)}
+
+
+async def release_page(client_id):
+    """Release a closed page's robots, keeping any that own a workstation mode."""
+
+    async def release(session):
+        if workstation_modes.owned_by(session["id"]):
+            session["client_id"] = None
+            return await stop_viewers(session["viewers"])
+        return await close_robot_session(session)
+
+    results = await asyncio.gather(
+        *(
+            release(session)
+            for session in list(robot_sessions.values())
+            if session["client_id"] == client_id and not session["closing"]
+        )
+    )
+    for error in (error for errors in results for error in errors):
+        logger.warning("Viewer cleanup after console page closed: %s", error)
+
+
+def close_pages():
+    """End the page streams, which would otherwise hold up server shutdown."""
+    for page in pages.values():
+        page["closed"] = True
+        page["wake"].set()
+
+
+@app.get("/api/robots/events")
+async def robot_events():
+    client_id = uuid.uuid4().hex
+    page = {"wake": asyncio.Event(), "viewers": [], "closed": False}
+
+    async def events():
+        pages[client_id] = page
+        try:
+            yield json.dumps({"type": "ready", "client_id": client_id}) + "\n"
+            while not page["closed"]:
+                page["wake"].clear()
+                for viewer in list(page["viewers"]):
+                    while not viewer["queue"].empty():
+                        event = viewer["queue"].get_nowait()
+                        if event["type"] == "end":
+                            page["viewers"].remove(viewer)
+                        yield (
+                            json.dumps(
+                                {
+                                    "robot": viewer["robot"],
+                                    "viewer": viewer["kind"],
+                                    **event,
+                                }
+                            )
+                            + "\n"
+                        )
+                try:
+                    await asyncio.wait_for(page["wake"].wait(), 5)
+                except asyncio.TimeoutError:
+                    yield json.dumps({"type": "ping"}) + "\n"
+        finally:
+            pages.pop(client_id, None)
+            task = asyncio.get_running_loop().create_task(release_page(client_id))
+            release_tasks.add(task)
+            task.add_done_callback(release_tasks.discard)
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 def in_ros(cmd, detach=False):
     s = load()
     pre = "source /opt/ros/humble/setup.bash; source /ws/install/setup.bash; "
@@ -318,9 +608,15 @@ def in_running_ros(cmd, settings=None):
     )
 
 
-async def version_query(cmd, firmware=False):
+async def robot_ssh(cmd, settings, timeout=20):
+    if settings is None:
+        return await ssh(cmd, timeout)
+    return await ssh(cmd, timeout, settings=settings)
+
+
+async def version_query(cmd, firmware=False, settings=None):
     try:
-        out = await ssh(in_running_ros(cmd), 20)
+        out = await robot_ssh(in_running_ros(cmd, settings), settings, 20)
     except HTTPException as exc:
         return {"version": None, "detail": str(exc.detail)}
     if firmware:
@@ -350,9 +646,13 @@ async def version_query(cmd, firmware=False):
     return {"version": version, "detail": None}
 
 
-async def model_query():
+async def model_query(settings=None):
     try:
-        out = await ssh(in_running_ros('printf "%s\\n" "${ASTRO_ROBOT_MODEL-}"'), 20)
+        out = await robot_ssh(
+            in_running_ros('printf "%s\\n" "${ASTRO_ROBOT_MODEL-}"', settings),
+            settings,
+            20,
+        )
     except HTTPException as exc:
         return {"value": None, "detail": str(exc.detail)}
     model = out.strip()
@@ -371,17 +671,23 @@ async def model_query():
 
 @app.get("/api/robot/versions")
 async def versions():
+    return await robot_versions()
+
+
+async def robot_versions(settings=None):
     pi, rak, model = await asyncio.gather(
         version_query(
             "if [ -d /opt/astro-overlay ]; then echo overlay; "
-            "else cat /usr/local/share/astro/software-version; fi"
+            "else cat /usr/local/share/astro/software-version; fi",
+            settings=settings,
         ),
         version_query(
             "source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && "
             "python3 /usr/local/lib/astro/read_firmware_version.py",
             firmware=True,
+            settings=settings,
         ),
-        model_query(),
+        model_query(settings),
     )
     return {"pi": pi, "rak": rak, "model": model}
 
@@ -389,9 +695,14 @@ async def versions():
 # ---------------------------------------------------------------- robot health
 @app.get("/api/robot/status")
 async def status():
-    out = await ssh(
+    return await robot_status()
+
+
+async def robot_status(settings=None):
+    out = await robot_ssh(
         "cat /proc/loadavg; nproc; df -B1 / | tail -1; free -b | sed -n 2p; "
-        "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null; uptime -p"
+        "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null; uptime -p",
+        settings,
     )
     lines = out.strip().split("\n")
     load_ = [float(x) for x in lines[0].split()[:3]]
@@ -443,12 +754,15 @@ async def diagnostics():
 
 @app.get("/api/ros/diagnostics/stream")
 async def diagnostics_stream():
+    return robot_diagnostics_stream(load())
+
+
+def robot_diagnostics_stream(settings, processes=None):
     reader = (ROOT / "ros_diagnostics_snapshot.py").read_text()
     command = (
         "source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && "
         f"python3 -c {shlex.quote(reader)} --stream"
     )
-    settings = load()
 
     async def events():
         target = f"{settings['user']}@{settings['host']}"
@@ -464,12 +778,16 @@ async def diagnostics_stream():
             stdout=PIPE,
             stderr=PIPE,
         )
+        if processes is not None:
+            processes.add(process)
         try:
             while line := await process.stdout.readline():
                 payload = line.decode().strip()
                 if payload:
                     yield f"data: {payload}\n\n"
         finally:
+            if processes is not None:
+                processes.discard(process)
             if process.returncode is None:
                 process.kill()
             await process.wait()
@@ -481,14 +799,29 @@ async def diagnostics_stream():
     )
 
 
+@app.get("/api/robots/{session_id}/versions")
+async def connected_robot_versions(session_id: str):
+    return await robot_versions(robot_session(session_id)["settings"])
+
+
+@app.get("/api/robots/{session_id}/status")
+async def connected_robot_status(session_id: str):
+    return await robot_status(robot_session(session_id)["settings"])
+
+
+@app.get("/api/robots/{session_id}/diagnostics/stream")
+async def connected_robot_diagnostics(session_id: str):
+    session = robot_session(session_id)
+    return robot_diagnostics_stream(session["settings"], session["diagnostics"])
+
+
 # -------------------------------------------------------------- serial monitor
 SERIAL_BAUDS = {9600, 19200, 38400, 57600, 115200, 230400}
 SERIAL_DEVICE_RE = re.compile(r"^/dev/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$")
 SERIAL_LOG_DIR = ROOT / "serial_logs"
 CONTAINER_LOG_DIR = ROOT / "ros_logs"
 SERIAL_LOG_RE = re.compile(r"^\d{8}T\d{12}Z_[0-9a-f]{32}\.log$")
-serial_session = None
-container_session = None
+profile_viewers = {}  # viewers started by the unscoped, active-profile API
 
 
 def create_monitor_log(settings, device, baud, container=False):
@@ -527,6 +860,15 @@ def container_logs():
     return list_monitor_logs(CONTAINER_LOG_DIR)
 
 
+def monitor_log_target(path):
+    with path.open(encoding="utf-8", errors="replace") as file:
+        for _ in range(4):
+            line = file.readline(1024)
+            if line.startswith("# Target: "):
+                return line.removeprefix("# Target: ").strip()
+    return None
+
+
 def list_monitor_logs(directory):
     try:
         if not directory.exists():
@@ -538,7 +880,10 @@ def list_monitor_logs(directory):
                 and not path.is_symlink()
                 and path.is_file()
             ):
-                logs.append({"name": path.name, "bytes": path.stat().st_size})
+                entry = {"name": path.name, "bytes": path.stat().st_size}
+                if target := monitor_log_target(path):
+                    entry["target"] = target
+                logs.append(entry)
                 if len(logs) == 100:
                     break
         return logs
@@ -581,6 +926,8 @@ def monitor_event(session, kind, value):
         if kind == "end":
             session["queue"].put_nowait(event)
         session["stop"].set()
+    if session["page"] is not None:
+        session["page"]["wake"].set()
 
 
 async def monitor_heartbeat(process):
@@ -591,8 +938,7 @@ async def monitor_heartbeat(process):
 
 
 async def run_log_monitor(session, settings, device, baud):
-    global serial_session, container_session
-    container = session.get("container", False)
+    container = session["kind"] == "container"
     label = "ROS logs" if container else "Serial monitor"
     process = None
     heartbeat = None
@@ -706,32 +1052,50 @@ async def run_log_monitor(session, settings, device, baud):
             except OSError as exc:
                 monitor_event(session, "error", f"Could not close saved log: {exc}")
         monitor_event(session, "end", f"{label} stopped")
-        if serial_session is session:
-            serial_session = None
-        if container_session is session:
-            container_session = None
+        if session["viewers"].get(session["kind"]) is session:
+            del session["viewers"][session["kind"]]
 
 
 async def stop_serial_session():
-    await stop_monitor_session(serial_session)
+    await stop_monitor_session(profile_viewers.get("serial"))
 
 
 async def stop_container_session():
-    await stop_monitor_session(container_session)
+    await stop_monitor_session(profile_viewers.get("container"))
+
+
+async def stop_viewers(*groups):
+    """Stop every viewer in the groups and return cleanup problems."""
+    results = await asyncio.gather(
+        *(
+            stop_monitor_session(viewer)
+            for group in groups
+            for viewer in group.values()
+        ),
+        return_exceptions=True,
+    )
+    return [
+        str(getattr(result, "detail", result))
+        for result in results
+        if isinstance(result, BaseException)
+    ]
+
+
+async def stop_all_viewers():
+    return await stop_viewers(
+        profile_viewers, *(session["viewers"] for session in robot_sessions.values())
+    )
 
 
 async def stop_monitor_session(session):
     if session is not None:
         session["stop"].set()
-        await session["task"]
+        await asyncio.shield(session["task"])
         if session.get("cleanup_error"):
             raise HTTPException(502, session["cleanup_error"])
 
 
-@app.post("/api/serial/stream")
-async def serial_stream(body: dict):
-    if serial_session is not None:
-        raise HTTPException(409, "A serial monitor is already running")
+def validate_serial_request(body):
     device, baud = body.get("device"), body.get("baud")
     if (
         not isinstance(device, str)
@@ -742,39 +1106,68 @@ async def serial_stream(body: dict):
         raise HTTPException(400, "Invalid serial device path")
     if not isinstance(baud, int) or isinstance(baud, bool) or baud not in SERIAL_BAUDS:
         raise HTTPException(400, "Unsupported serial baud rate")
+    return device, baud
+
+
+@app.post("/api/serial/stream")
+async def serial_stream(body: dict):
+    device, baud = validate_serial_request(body)
     settings = load()
     validate_settings(settings)
-    return start_monitor_stream(settings, device, baud)
+    return viewer_response(
+        start_viewer(profile_viewers, "serial", settings, device, baud)
+    )
 
 
 @app.post("/api/container/stream")
 async def container_stream():
-    if container_session is not None:
-        raise HTTPException(409, "A ROS log monitor is already running")
     settings = load()
     validate_settings(settings)
-    return start_monitor_stream(settings, container=True)
+    return viewer_response(start_viewer(profile_viewers, "container", settings))
 
 
-def start_monitor_stream(settings, device=None, baud=None, container=False):
-    global serial_session, container_session
+def start_viewer(
+    viewers, kind, settings, device=None, baud=None, robot=None, page=None
+):
+    if kind in viewers:
+        label = "serial" if kind == "serial" else "ROS log"
+        raise HTTPException(409, f"A {label} monitor is already running")
+    port = (host_key(settings["host"]), device) if kind == "serial" else None
+    if port and any(
+        group["serial"]["port"] == port
+        for group in (
+            profile_viewers,
+            *(session["viewers"] for session in robot_sessions.values()),
+        )
+        if "serial" in group
+    ):
+        raise HTTPException(
+            409, f"Another console viewer is already using {device} on this host"
+        )
     session = {
         "stop": asyncio.Event(),
         "attached": asyncio.Event(),
         "queue": asyncio.Queue(maxsize=256),
-        "container": container,
+        "kind": kind,
+        "port": port,
+        "robot": robot,
+        "page": page,
+        "viewers": viewers,
     }
-    if container:
-        container_session = session
-    else:
-        serial_session = session
+    viewers[kind] = session
+    if page is not None:
+        page["viewers"].append(session)
+        session["attached"].set()
     monitor_event(
         session, "status", f"Connecting to {settings['user']}@{settings['host']}..."
     )
     session["task"] = asyncio.create_task(
         run_log_monitor(session, settings, device, baud)
     )
+    return session
 
+
+def viewer_response(session):
     async def events():
         session["attached"].set()
         try:
@@ -791,6 +1184,42 @@ def start_monitor_stream(settings, device=None, baud=None, container=False):
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def start_robot_viewer(session_id, kind, device=None, baud=None):
+    session = robot_session(session_id)
+    start_viewer(
+        session["viewers"],
+        kind,
+        session["settings"],
+        device,
+        baud,
+        robot=session_id,
+        page=require_page(session["client_id"]),
+    )
+    return {"ok": True}
+
+
+@app.post("/api/robots/{session_id}/serial/start")
+async def start_robot_serial(session_id: str, body: dict):
+    return start_robot_viewer(session_id, "serial", *validate_serial_request(body))
+
+
+@app.post("/api/robots/{session_id}/container/start")
+async def start_robot_container(session_id: str):
+    return start_robot_viewer(session_id, "container")
+
+
+@app.post("/api/robots/{session_id}/serial/stop")
+async def stop_robot_serial(session_id: str):
+    await stop_monitor_session(robot_session(session_id)["viewers"].get("serial"))
+    return {"ok": True}
+
+
+@app.post("/api/robots/{session_id}/container/stop")
+async def stop_robot_container(session_id: str):
+    await stop_monitor_session(robot_session(session_id)["viewers"].get("container"))
+    return {"ok": True}
 
 
 @app.post("/api/serial/stop")
@@ -822,6 +1251,10 @@ async def topics():
 
 @app.get("/api/ros/topic")
 async def topic(name: str, mode: str = "info"):
+    return await robot_topic(name, mode)
+
+
+async def robot_topic(name, mode, settings=None):
     if not TOPIC_RE.match(name):
         raise HTTPException(400, "bad topic")
     cmd = {
@@ -831,7 +1264,38 @@ async def topic(name: str, mode: str = "info"):
     }.get(mode)
     if not cmd:
         raise HTTPException(400, "bad mode")
-    return {"text": await ssh(in_ros(cmd), 30)}
+    if settings is None:
+        return {"text": await ssh(in_ros(cmd), 30)}
+    return {"text": await robot_ros_command(settings, cmd, 30)}
+
+
+async def robot_ros_command(settings, cmd, timeout=25):
+    pre = "source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && "
+    return await ssh(in_running_ros(pre + cmd, settings), timeout, settings=settings)
+
+
+@app.get("/api/robots/{session_id}/ros/nodes")
+async def connected_robot_nodes(session_id: str):
+    return (
+        await robot_ros_command(robot_session(session_id)["settings"], "ros2 node list")
+    ).split()
+
+
+@app.get("/api/robots/{session_id}/ros/topics")
+async def connected_robot_topics(session_id: str):
+    out = await robot_ros_command(
+        robot_session(session_id)["settings"], "ros2 topic list -t"
+    )
+    return [
+        {"name": match[1], "type": match[2]}
+        for match in (re.match(r"(\S+) \[(.+)\]", line) for line in out.splitlines())
+        if match
+    ]
+
+
+@app.get("/api/robots/{session_id}/ros/topic")
+async def connected_robot_topic(session_id: str, name: str, mode: str = "info"):
+    return await robot_topic(name, mode, robot_session(session_id)["settings"])
 
 
 # ---------------------------------------------------------------- jobs (deploy / flash / container control)
@@ -863,32 +1327,118 @@ def parse(j, line):
         j["pct"] = min(100, int(m[1]))
 
 
+def deployment_args(s):
+    return [
+        f"PI={s['host']}",
+        f"PI_USER={s['user']}",
+        f"ROBOT_MODEL={s['model']}",
+        f"ROBOT_NAMESPACE={s['namespace']}",
+        f"REMOTE_DIR={s['remote_dir']}",
+        f"LIDAR_MODEL={s['lidar']}",
+        f"MICROROS_TRANSPORT={s['transport']}",
+        f"MICROROS_UDP_PORT={s['udp_port']}",
+        f"ROS_DOMAIN_ID={s['domain_id']}",
+        f"ENABLE_OAK={str(s['oak']).lower()}",
+        f"OAK_CAMERA_MODE={s['oak_mode']}",
+        f"ENABLE_REALSENSE={str(s['realsense']).lower()}",
+        f"REALSENSE_CAMERA_MODE={s['realsense_mode']}",
+        f"PUBLISH_ODOM_TF={str(s['publish_odom_tf']).lower()}",
+        "ENABLE_FOXGLOVE=false",
+    ]
+
+
+def overlay_command(target):
+    return ("ros2", lambda s: ["make", target, *deployment_args(s)])
+
+
+def overlay_packages(ros2: Path):
+    src = ros2 / "src"
+    packages = []
+    for manifest in src.glob("**/package.xml"):
+        if manifest.relative_to(src).parts[0] == "external":
+            continue
+        try:
+            name = ElementTree.parse(manifest).findtext("name")
+        except (OSError, ElementTree.ParseError) as exc:
+            raise HTTPException(
+                500, f"cannot read package manifest: {manifest}"
+            ) from exc
+        if name is None or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name.strip()):
+            raise HTTPException(500, f"invalid package name in: {manifest}")
+        packages.append(name.strip())
+    return sorted(packages)
+
+
+@app.get("/api/overlay")
+def overlay_state():
+    ros2 = configured_repo(load()) / "ros2"
+    overlay = ros2 / ".overlay"
+    result = {
+        "packages": overlay_packages(ros2),
+        "baseline": None,
+        "deployed": [],
+        "status": "not_initialized",
+        "message": 'Not set up yet. Run "Set up quick deploy" once.',
+    }
+    try:
+        saved = (overlay / "current").read_text().strip()
+        baseline = Path(saved)
+    except FileNotFoundError:
+        if any(overlay.glob("baseline.*")):
+            result.update(
+                status="incomplete",
+                message="Previous quick deploy setup did not finish. "
+                "Check the setup job error and retry setup; reopening the UI "
+                "does not erase a completed setup.",
+            )
+        return result
+    except OSError as exc:
+        raise HTTPException(500, "cannot read quick deploy baseline") from exc
+    required = (
+        "image-id",
+        "image-fingerprint",
+        "packages",
+        "manifests",
+        "expected/packages.txt",
+    )
+    if not saved or not all((baseline / name).is_file() for name in required):
+        result.update(
+            status="incomplete",
+            message="Saved quick deploy baseline is incomplete or missing. "
+            "Run setup again.",
+        )
+        return result
+    try:
+        result["deployed"] = (baseline / "packages").read_text().split()
+        result["baseline"] = datetime.fromtimestamp(
+            (baseline / "image-id").stat().st_mtime, timezone.utc
+        ).isoformat()
+    except OSError as exc:
+        raise HTTPException(
+            500, "cannot read quick deploy baseline; run setup again"
+        ) from exc
+    result.update(
+        status="ready",
+        message="Saved quick deploy setup found. No setup is needed just "
+        "because the UI was reopened. The deploy command verifies the Pi "
+        "image and baseline compatibility before applying changes.",
+    )
+    return result
+
+
 COMMANDS = {  # action -> (cwd key, argv builder)
     "buildx": ("ros2", lambda s: ["make", "setup-buildx"]),
     "deploy": (
         "ros2",
         lambda s: (
-            [
-                "make",
-                "deploy",
-                f"PI={s['host']}",
-                f"PI_USER={s['user']}",
-                f"ROBOT_MODEL={s['model']}",
-                f"ROBOT_NAMESPACE={s['namespace']}",
-                f"REMOTE_DIR={s['remote_dir']}",
-                f"LIDAR_MODEL={s['lidar']}",
-                f"MICROROS_TRANSPORT={s['transport']}",
-                f"MICROROS_UDP_PORT={s['udp_port']}",
-                f"ROS_DOMAIN_ID={s['domain_id']}",
-                f"ENABLE_OAK={str(s['oak']).lower()}",
-                f"OAK_CAMERA_MODE={s['oak_mode']}",
-                f"ENABLE_REALSENSE={str(s['realsense']).lower()}",
-                "ENABLE_FOXGLOVE=false",
-            ]
+            ["make", "deploy", *deployment_args(s)]
             + (["FLASH_FIRMWARE=1"] if s["flash"] else [])
             + [f"FIRMWARE_DEVICE={s['firmware_device']}"]
         ),
     ),
+    "overlay-init": overlay_command("overlay-init"),
+    "overlay-deploy": overlay_command("overlay-deploy"),
+    "overlay-reset": overlay_command("overlay-reset"),
     "flash-usb": (
         ".",
         lambda s: [
@@ -976,13 +1526,13 @@ async def run_job(j, argv, cwd):
 
 
 @app.post("/api/run/{action}")
-async def run(action: str):
+async def run(action: str, package: str = ""):
     if action not in COMMANDS:
         raise HTTPException(404)
     if any(not x["done"] for x in jobs.values()):
         raise HTTPException(409, "another job is still running")
     s = load()
-    if action in ("deploy", "flash-usb"):
+    if action in ("deploy", "flash-usb") or action.startswith("overlay-"):
         validate_firmware_selection(s)
     if action == "flash-usb" or (action == "deploy" and s["flash"]):
         validate_flash_path(s)
@@ -990,6 +1540,11 @@ async def run(action: str):
     cwd = configured_repo(s) / (sub if sub != "." else "")
     if not cwd.is_dir():
         raise HTTPException(400, f"directory not found: {cwd}")
+    argv = build(s)
+    if action == "overlay-deploy":
+        if package not in overlay_packages(cwd):
+            raise HTTPException(400, "select a local ROS 2 package to quick deploy")
+        argv.append(f"PACKAGE={package}")
     jid = uuid.uuid4().hex[:8]
     jobs[jid] = {
         "log": [],
@@ -1000,7 +1555,7 @@ async def run(action: str):
         "action": action,
         "t": time.monotonic(),
     }
-    asyncio.create_task(run_job(jobs[jid], build(s), str(cwd)))
+    asyncio.create_task(run_job(jobs[jid], argv, str(cwd)))
     return {"id": jid}
 
 
@@ -1050,7 +1605,7 @@ async def stream(jid: str):
                 i += 1
             state = {k: j[k] for k in ("pct", "phase", "done", "rc")}
             state["cancelled"] = j.get("cancel_requested", False)
-            if j["action"] == "deploy":
+            if j["action"] == "deploy" or j["action"].startswith("overlay-"):
                 state["elapsed"] = max(0, j.get("ended", time.monotonic()) - j["t"])
             yield f"event: st\ndata: {json.dumps(state)}\n\n"
             if j["done"] and i >= len(j["log"]):
@@ -1208,22 +1763,45 @@ async def load_profile(profile_id: str):
 
 @app.get("/")
 def index():
-    return FileResponse(ROOT / "static/index.html")
+    return FileResponse(
+        ROOT / "static/index.html", headers={"Cache-Control": "no-store"}
+    )
 
 
 @app.get("/dashboard.js")
 def dashboard_script():
-    return FileResponse(ROOT / "static/dashboard.js", media_type="text/javascript")
+    return FileResponse(
+        ROOT / "static/dashboard.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/serial.js")
 def serial_script():
-    return FileResponse(ROOT / "static/serial.js", media_type="text/javascript")
+    return FileResponse(
+        ROOT / "static/serial.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/modes.js")
 def modes_script():
-    return FileResponse(ROOT / "static/modes.js", media_type="text/javascript")
+    return FileResponse(
+        ROOT / "static/modes.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/robots.js")
+def robots_script():
+    return FileResponse(
+        ROOT / "static/robots.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/modes")
@@ -1231,26 +1809,32 @@ async def mode_status():
     return workstation_modes.status()
 
 
-@app.get("/api/modes/parameters")
-async def mode_parameters_get():
-    model = load()["model"]
+def load_mode_parameters(model):
     return {
         "model": model,
         "parameters": mode_parameters.load(modes.DATA / "mode_parameters.json", model),
     }
 
 
-@app.put("/api/modes/parameters")
-async def mode_parameters_put(body: dict):
-    model = load()["model"]
+async def save_mode_parameters(model, body):
     if body.get("model") != model:
-        raise HTTPException(409, "deployment model changed; reload mode parameters")
+        raise HTTPException(409, "robot model changed; reload mode parameters")
     return {
         "model": model,
         "parameters": await workstation_modes.save_parameters(
             model, body.get("parameters")
         ),
     }
+
+
+@app.get("/api/modes/parameters")
+async def mode_parameters_get():
+    return load_mode_parameters(load()["model"])
+
+
+@app.put("/api/modes/parameters")
+async def mode_parameters_put(body: dict):
+    return await save_mode_parameters(load()["model"], body)
 
 
 @app.get("/api/modes/logs")
@@ -1292,6 +1876,8 @@ def map_preview(name: str):
     )
 
 
+# The unscoped mode API acts on the active deployment profile and cannot control
+# a mode that belongs to a connected robot.
 @app.post("/api/modes/start")
 async def start_mode(body: dict):
     return await workstation_modes.start(body, load())
@@ -1299,12 +1885,60 @@ async def start_mode(body: dict):
 
 @app.post("/api/modes/stop")
 async def stop_mode():
-    return await workstation_modes.stop()
+    return await workstation_modes.stop(owner_id=None)
+
+
+@app.post("/api/modes/rtabmap/stop")
+async def stop_rtabmap():
+    return await workstation_modes.stop(expected_mode="rtabmap", owner_id=None)
 
 
 @app.post("/api/maps")
 async def save_map(body: dict):
-    return await workstation_modes.save_map(body.get("name"))
+    return await workstation_modes.save_map(body.get("name"), owner_id=None)
+
+
+@app.get("/api/robots/{session_id}/modes")
+async def robot_mode_status(session_id: str):
+    return workstation_modes.status(robot_session(session_id)["id"])
+
+
+@app.get("/api/robots/{session_id}/modes/parameters")
+async def robot_mode_parameters_get(session_id: str):
+    return load_mode_parameters(robot_session(session_id)["settings"]["model"])
+
+
+@app.put("/api/robots/{session_id}/modes/parameters")
+async def robot_mode_parameters_put(session_id: str, body: dict):
+    return await save_mode_parameters(
+        robot_session(session_id)["settings"]["model"], body
+    )
+
+
+@app.post("/api/robots/{session_id}/modes/start")
+async def start_robot_mode(session_id: str, body: dict):
+    session = robot_session(session_id)
+    await workstation_modes.start(body, session["settings"], session)
+    return workstation_modes.status(session_id)
+
+
+@app.post("/api/robots/{session_id}/modes/stop")
+async def stop_robot_mode(session_id: str):
+    return await workstation_modes.stop(owner_id=robot_session(session_id)["id"])
+
+
+@app.post("/api/robots/{session_id}/modes/rtabmap/stop")
+async def stop_robot_rtabmap(session_id: str):
+    return await workstation_modes.stop(
+        expected_mode="rtabmap", owner_id=robot_session(session_id)["id"]
+    )
+
+
+@app.post("/api/robots/{session_id}/maps")
+async def save_robot_map(session_id: str, body: dict):
+    return await workstation_modes.save_map(
+        body.get("name"), owner_id=robot_session(session_id)["id"]
+    )
 
 
 @app.post("/api/exit")
@@ -1312,7 +1946,9 @@ async def exit_console(background_tasks: BackgroundTasks):
     if any(not job["done"] for job in jobs.values()):
         raise HTTPException(409, "Wait for or cancel the running job before exiting")
     await workstation_modes.stop()
-    await asyncio.gather(stop_serial_session(), stop_container_session())
+    if errors := await stop_all_viewers():
+        raise HTTPException(502, "; ".join(errors))
+    background_tasks.add_task(close_pages)
     background_tasks.add_task(os.kill, os.getpid(), signal.SIGINT)
     return {"ok": True}
 

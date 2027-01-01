@@ -2,6 +2,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <tf2_msgs/msg/tf_message.hpp>
 #include <thread>
 
 #define main odometry_node_main
@@ -42,6 +43,8 @@ class DriverSafety : public ::testing::Test {
         command = observer->create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 1);
         odom = observer->create_subscription<nav_msgs::msg::Odometry>(
             "odom", 10, [this](nav_msgs::msg::Odometry::SharedPtr msg) { received.push_back(*msg); });
+        tf = observer->create_subscription<tf2_msgs::msg::TFMessage>(
+            "tf", 10, [this](tf2_msgs::msg::TFMessage::SharedPtr msg) { transforms += msg->transforms.size(); });
         executor.add_node(driver);
         executor.add_node(observer);
     }
@@ -68,9 +71,33 @@ class DriverSafety : public ::testing::Test {
     rclcpp::Node::SharedPtr observer;
     rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr command;
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom;
+    rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf;
     rclcpp::executors::SingleThreadedExecutor executor;
     std::vector<nav_msgs::msg::Odometry> received;
+    size_t transforms = 0;
 };
+
+TEST_F(DriverSafety, OdometryTfCanBeDisabledWithoutStoppingOdometryOrMotorCommands) {
+    spinFor(350ms);
+    ASSERT_GT(transforms, 0u);
+    ASSERT_FALSE(received.empty());
+    ASSERT_TRUE(driver->set_parameter(rclcpp::Parameter("publish_odom_tf", false)).successful);
+    spinFor(150ms);
+    const auto tf_count = transforms;
+    const auto odom_count = received.size();
+    geometry_msgs::msg::Twist msg;
+    msg.linear.x = 0.1;
+    command->publish(msg);
+    spinFor(250ms);
+    EXPECT_EQ(transforms, tf_count);
+    EXPECT_GT(received.size(), odom_count);
+    ASSERT_GE(dynamixel::writes.size(), 2u);
+    EXPECT_NE(dynamixel::writes[0].velocity, 0u);
+    EXPECT_NE(dynamixel::writes[1].velocity, 0u);
+    ASSERT_TRUE(driver->set_parameter(rclcpp::Parameter("publish_odom_tf", true)).successful);
+    spinFor(250ms);
+    EXPECT_GT(transforms, tf_count);
+}
 
 TEST_F(DriverSafety, StopsAfterCommandLossRetriesFailuresAndStopsOnShutdown) {
     spinFor(150ms);

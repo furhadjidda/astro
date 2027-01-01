@@ -127,6 +127,29 @@ class WorkstationModesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual((await self.manager.stop())["state"], "idle")
 
+    async def test_mode_is_bound_to_its_robot_session(self):
+        settings = {**self.settings, "user": "astro", "host": "burger.local"}
+        session = {"id": "r1", "name": "Burger", "closing": True}
+        with self.assertRaises(HTTPException) as closing:
+            await self.manager.start({"mode": "map"}, settings, session)
+        self.assertEqual(closing.exception.status_code, 409)
+        self.assertEqual(self.commands, [])
+        session["closing"] = False
+        await self.manager.start({"mode": "map"}, settings, session)
+        self.assertTrue(self.manager.owned_by("r1"))
+        self.assertFalse(self.manager.owned_by("r2"))
+        for owner in ("r2", None):
+            with self.assertRaises(HTTPException) as other:
+                await self.manager.stop(owner_id=owner)
+            self.assertEqual(other.exception.status_code, 409)
+            self.assertIn("Burger", other.exception.detail)
+        log = (self.data / "mode_logs" / self.manager.log_name).read_text()
+        self.assertIn("# Target: astro@burger.local\n", log)
+        while self.manager.state == "starting":
+            await asyncio.sleep(0.01)
+        self.assertEqual((await self.manager.stop(owner_id="r1"))["state"], "idle")
+        self.assertFalse(self.manager.owned_by("r1"))
+
     async def test_tuning_persists_per_model_and_is_locked_during_mode(self):
         parameters = mode_parameters.defaults("waffle")
         parameters.update(linear_speed=0.04, map_resolution=0.025, progress_time=20.0)
@@ -180,6 +203,106 @@ class WorkstationModesTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"model": "waffle"', text)
         self.assertLessEqual(len(self.manager.log), 100000)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    async def test_rtabmap_uses_shared_lifecycle_and_preserves_database(self):
+        database = self.data / "rtabmap/robot1/lab.db"
+        database.parent.mkdir(parents=True)
+        database.write_text("existing session")
+        status = await self.manager.start(
+            {
+                "mode": "rtabmap",
+                "distrobox": "jazzy",
+                "session": "lab",
+                "camera_profile": "d455",
+                "odometry_mode": "wheel",
+                "image_transport": "compressed",
+            },
+            self.settings,
+        )
+        self.assertEqual(status["snapshot"]["database_path"], str(database))
+        command = self.commands[-1]
+        self.assertEqual(command[command.index("--database-path") + 1], str(database))
+        self.assertEqual(command[command.index("--camera-profile") + 1], "d455")
+        self.assertEqual(command[command.index("--odometry-mode") + 1], "wheel")
+        self.assertEqual(command[command.index("--image-transport") + 1], "compressed")
+        self.assertEqual(status["snapshot"]["image_transport"], "compressed")
+        self.assertNotIn("--parameters", command)
+        with self.assertRaises(HTTPException) as error:
+            await self.manager.start({"mode": "map"}, self.settings)
+        self.assertEqual(error.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as error:
+            await self.manager.stop(expected_mode="navigate")
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIsNotNone(self.manager.process)
+        for _ in range(100):
+            if self.manager.state == "running":
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(self.manager.state, "running")
+        name = self.manager.log_name
+        self.assertEqual(
+            (await self.manager.stop(expected_mode="rtabmap"))["state"], "idle"
+        )
+        self.assertEqual(database.read_text(), "existing session")
+        log = (self.data / "mode_logs" / name).read_text()
+        self.assertIn("# Astro workstation mode: rtabmap", log)
+        self.assertIn(str(database), log)
+        self.assertIn("ASTRO_MODE_STOPPED", log)
+
+    async def test_rtabmap_rejects_invalid_inputs_and_symlink_database(self):
+        valid = {
+            "mode": "rtabmap",
+            "session": "lab",
+            "camera_profile": "d455",
+            "odometry_mode": "wheel",
+        }
+        for changes in (
+            {"session": "../escape"},
+            {"session": ""},
+            {"session": "_lab"},
+            {"camera_profile": "other"},
+            {"odometry_mode": "invalid"},
+            {"image_transport": "invalid"},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(HTTPException):
+                await self.manager.start({**valid, **changes}, self.settings)
+        self.data.mkdir(parents=True)
+        (self.data / "rtabmap").symlink_to(self.data)
+        with self.assertRaises(HTTPException):
+            await self.manager.start(valid, self.settings)
+        self.assertFalse(self.commands)
+
+    async def test_rtabmap_defaults_to_raw_for_existing_clients(self):
+        status = await self.manager.start(
+            {
+                "mode": "rtabmap",
+                "session": "lab",
+                "camera_profile": "d455",
+                "odometry_mode": "wheel",
+            },
+            self.settings,
+        )
+        self.assertEqual(status["snapshot"]["image_transport"], "raw")
+        command = self.commands[-1]
+        self.assertEqual(command[command.index("--image-transport") + 1], "raw")
+
+    async def test_rtabmap_cannot_start_or_stop_while_mapping(self):
+        await self.start_mapping()
+        with self.assertRaises(HTTPException) as error:
+            await self.manager.start(
+                {
+                    "mode": "rtabmap",
+                    "session": "lab",
+                    "camera_profile": "d455",
+                    "odometry_mode": "wheel",
+                },
+                self.settings,
+            )
+        self.assertEqual(error.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as error:
+            await self.manager.stop(expected_mode="rtabmap")
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.manager.state, "running")
 
     async def test_validation_and_explicit_bench_confirmation(self):
         for name in ("../escape", "", ".hidden", "space name"):
@@ -268,6 +391,40 @@ class WorkstationModesTest(unittest.IsolatedAsyncioTestCase):
 
 
 class SupervisorTest(unittest.TestCase):
+    def test_rtabmap_launch_passes_session_options_without_velocity_command(self):
+        argv = [
+            "mode_supervisor.py",
+            "rtabmap",
+            "robot_test",
+            "waffle",
+            "/tmp/lock",
+            "--camera-profile",
+            "d455",
+            "--odometry-mode",
+            "rgbd",
+            "--image-transport",
+            "compressed",
+            "--database-path",
+            "/tmp/waffle.db",
+        ]
+        with patch.object(sys, "argv", argv), patch.object(
+            mode_supervisor, "supervise", return_value=0
+        ) as supervise:
+            self.assertEqual(mode_supervisor.main(), 0)
+        command, _, stop = supervise.call_args.args
+        self.assertEqual(
+            command[:4], ["ros2", "launch", "astro_slam", "rtabmap_rgbd.launch.py"]
+        )
+        for argument in (
+            "robot_namespace:=robot_test",
+            "camera_profile:=d455",
+            "odometry_mode:=rgbd",
+            "image_transport:=compressed",
+            "database_path:=/tmp/waffle.db",
+        ):
+            self.assertIn(argument, command)
+        self.assertIsNone(stop)
+
     def test_navigation_stop_uses_snapshot_namespace_and_twist(self):
         argv = [
             "mode_supervisor.py",

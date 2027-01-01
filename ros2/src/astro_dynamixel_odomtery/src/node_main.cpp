@@ -95,6 +95,7 @@ class OdometryNode : public rclcpp::Node {
      */
     OdometryNode() : Node("odometry_node"), x_(0.0), y_(0.0), theta_(0.0), prev_left_ticks_(0), prev_right_ticks_(0) {
         frame_prefix_ = this->declare_parameter<std::string>("frame_prefix", "");
+        this->declare_parameter<bool>("publish_odom_tf", true);
         rcl_interfaces::msg::ParameterDescriptor wheel_parameter;
         wheel_parameter.read_only = true;
         wheel_separation_ = this->declare_parameter<double>("wheels.separation", 0.287, wheel_parameter);
@@ -572,6 +573,10 @@ class OdometryNode : public rclcpp::Node {
         odom_msg->twist.twist.angular.z = delta_theta / elapsed;
 
         odom_publisher_->publish(std::move(odom_msg));
+
+        if (!this->get_parameter("publish_odom_tf").as_bool()) {
+            return;
+        }
 
         // Broadcast odom -> base_footprint TF; the URDF owns base_footprint -> base_link
         geometry_msgs::msg::TransformStamped tf_msg;

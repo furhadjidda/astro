@@ -8,6 +8,195 @@ the OAK-D RGBD point cloud. The OAK camera can publish RGBD inputs, but a
 separate RGBD-capable SLAM package is needed to consume them; see the
 [OAK-D Lite guide](../ros2/src/astro_oak_d_lite/README.md).
 
+## RTAB-Map 3D RGB-D mapping (workstation)
+
+RTAB-Map is an opt-in workstation launch for independent 3D mapping sessions
+with the Burger OAK-D Lite or Waffle RealSense D455. It is separate from the
+Cartographer and Nav2 launches and does not change robot bringup defaults.
+Install the Jazzy workstation dependency before use:
+
+```bash
+sudo apt install ros-jazzy-rtabmap-ros
+```
+
+On the robot, use `robot_bringup` with the matching camera enabled. For the
+D455, enable its aligned RGB-D profile explicitly:
+
+```bash
+ros2 launch robot_bringup robot_base.launch.py \
+  robot_namespace:=robot1 enable_realsense:=true \
+  realsense_camera_mode:=rgbd enable_oak:=false
+```
+
+For the OAK-D Lite, select `enable_oak:=true oak_camera_mode:=rgbd` instead.
+For Compose deployment, select **Enable RealSense D455** and `rgbd` under
+**RealSense camera** in the Web UI, or pass `ENABLE_REALSENSE=true
+REALSENSE_CAMERA_MODE=rgbd` to `make deploy`. This requires deployment; it
+does not change an already running robot service.
+Then, on the workstation, start RTAB-Map for the same namespace and profile:
+
+```bash
+# Burger OAK-D Lite
+ros2 launch astro_slam rtabmap_rgbd.launch.py \
+  robot_namespace:=robot1 camera_profile:=oak
+
+# Waffle D455
+ros2 launch astro_slam rtabmap_rgbd.launch.py \
+  robot_namespace:=robot1 camera_profile:=d455
+```
+
+Alternatively, connect to the robot in the workstation console and use its
+**RTAB-Map** tab, which starts and stops the same launch, saves session output and lets you download logs. It stores named
+databases under `~/.local/share/astro/rtabmap/<namespace>/`; reusing a session
+name reopens and modifies that database. See the
+[console guide](../tools/astro_web/README.md#rtab-map-rgb-d-tab).
+
+`image_transport:=compressed` opts into compressed RGB and compressedDepth
+input; raw remains the default. Install
+`ros-jazzy-compressed-image-transport` and
+`ros-jazzy-compressed-depth-image-transport` on the workstation. The robot
+must provide the selected RGB topic's `/compressed` and registered depth
+topic's `/compressedDepth` streams. Workstation relays decode them locally
+before RTAB-Map subscribes; the `qos` setting controls relay input reliability
+as well. Test publisher availability, synchronization, CPU and network load
+on each robot. Missing streams are not silently replaced with raw images.
+
+The launch defaults to `odometry_mode:=wheel`, uses `<namespace>/odom`, and
+lets RTAB-Map own `map -> odom`; the existing odometry source must be the sole
+owner of `<namespace>/odom -> <namespace>/base_footprint`. The URDF connects
+`base_footprint -> base_link`. `odometry_mode:=rgbd` instead publishes visual
+odometry on `/<namespace>/visual_odom` and owns the same odom-to-footprint TF;
+wheel messages remain on `/<namespace>/odom`. Set `visual_odom_topic` to
+override the visual topic, and `base_frame` only if its TF parentage is
+compatible. The launch does not start, stop, or reconfigure robot-side services.
+
+### Switch odometry TF ownership
+
+First deploy the updated robot driver and build the updated workstation
+workspace. The robot still publishes wheel TF by default. Stop navigation and
+other SLAM processes, secure the robot, and check its TF tree before switching.
+For a robot using the Dynamixel driver, explicitly disable only its TF:
+
+```bash
+# Use the robot's ROS domain and namespace; robot1 is an example.
+ros2 param get /robot1/astro_ros_odometry publish_odom_tf
+ros2 param set /robot1/astro_ros_odometry publish_odom_tf false
+ros2 param get /robot1/astro_ros_odometry publish_odom_tf
+```
+
+The last command must report `false`. If Dynamixel is disabled, use the
+fallback node `/robot1/odometry_tf_broadcaser` instead. Also stop any other
+publisher of the same TF edge. This parameter does not disable wheel odometry
+messages, motor commands, or the motor watchdog. After the change, there is no
+odom-to-base TF until visual odometry successfully publishes one; do not use
+navigation while the TF is missing or unverified. Start the workstation launch
+with `odometry_mode:=rgbd` or select visual odometry in the console.
+
+To return to wheel mode, **stop visual odometry first**, set the same parameter
+to `true`, and confirm the wheel TF is present before restarting other modes.
+The runtime parameter resets to its deployed value on robot restart.
+Alternatively, deploy with `PUBLISH_ODOM_TF=false`, or clear **Publish robot
+odometry TF** in the deployment profile and explicitly deploy; this makes the
+disabled state persist across restarts. Restore that deployment setting to
+`true` for a persistent return to wheel TF. Saving a profile or selecting
+visual mode alone does not change the running robot. Never enable both TF
+publishers at once.
+
+Check `ros2 run tf2_ros tf2_echo robot1/odom robot1/base_footprint`, the
+visual-odometry topic and RTAB-Map logs while stationary. A valid TF at one
+instant does not prove image-time synchronization or tracking. The earlier
+visual session also reported insufficient inliers and RGB/depth timing
+mismatch; this ownership change does not establish that either is resolved.
+
+The database is retained at
+`~/.ros/rtabmap/<namespace>_session.db` on the workstation, or at the supplied
+`database_path`. Each launch reuses its database; it never requests deletion.
+Use a distinct `database_path` for each independent mapping session. The
+included RTAB-Map launch opens its visualization tools; use RTAB-Map's 3D
+export controls to export a point cloud or mesh from a completed database.
+
+These are configurable topic presets, not verified live inputs. The documented
+OAK stereo topic is not proof that its depth is registered to RGB, and the
+D455 topic/frame names depend on the installed driver and namespace. Before
+mapping, inspect the actual topic names, encodings, dimensions, camera
+calibration, alignment, timestamps, offered QoS, and TF at image timestamps.
+Confirm a unique `odom -> base_footprint` authority and stop other `map -> odom`
+publishers for the session. RealSense-enabled robot bringup connects
+`<namespace>/base_link` to the driver's unprefixed `camera_link`; the default
+zero mounting pose is unmeasured and suitable only for stationary testing,
+not navigation or mapping accuracy claims. Set the measured mounting pose as
+described in the [robot bringup guide](../ros2/src/robot_bringup/README.md).
+The unprefixed D455 frames can conflict when multiple robots share a ROS
+domain. Deploy updated bringup before checking the new TF on the robot:
+
+```bash
+ros2 run tf2_ros tf2_echo robot1/base_link camera_link
+ros2 run tf2_ros tf2_echo robot1/base_link camera_color_optical_frame
+```
+
+Replace `robot1` with the actual namespace and verify the optical frame name.
+This TF fix does not correct camera timestamp jumps; synchronized host and
+container clocks alone do not ensure valid camera hardware timestamps.
+Investigate camera/driver timestamp errors before expecting reliable mapping.
+Override topic arguments or correct the measured mount/TF configuration when
+observations differ from these examples.
+
+### Inspect D455 timestamps
+
+From the repository root on the workstation, collect 90 seconds of RGB,
+aligned depth, camera info, and odometry timestamps on the Pi and plot them
+locally:
+
+```bash
+python3 tools/ros_timestamp_monitor.py record \
+  --host astro@waffle.local --namespace robot1
+```
+
+Replace the SSH host and namespace with the robot's actual values. The
+workstation needs Python 3, Matplotlib (`python3-matplotlib`), and working
+non-interactive SSH access. The Pi needs a running `astro-ros-1` Docker
+container with ROS Jazzy and the standard image and odometry message types.
+Use `--container` to select another container, `--duration` to change the
+sample duration, and `--output-dir` to choose where to save the CSV and PNG
+(default: `timestamp_reports/`). The command does not deploy or restart ROS.
+
+Compressed RGB and compressedDepth are monitored by default, matching the
+compressed RTAB-Map mode. Use `--transport raw` for raw image topics. These
+subscriptions can add camera/encoding load; compare under the same RTAB-Map
+conditions. If a stream is absent, the plot marks it and the command exits
+nonzero rather than silently treating the capture as complete.
+
+The plot shows robot callback time minus each message's header timestamp; this
+age includes message delivery and callback delays, not just clock error. Red
+crosses mark timestamp steps differing from elapsed reception time by more
+than one second; black triangles mark timestamps that move backward in
+reception order. Queueing, dropped messages, or multiple publishers can affect
+these observations. Inspect the CSV and camera/driver logs before attributing
+a cause. Replot a saved CSV with:
+
+```bash
+python3 tools/ros_timestamp_monitor.py plot path/to/timestamps.csv \
+  --output path/to/new-plot.png
+```
+
+To collect on a ROS host without SSH, source ROS, set its `ROS_DOMAIN_ID`,
+and run:
+
+```bash
+python3 tools/ros_timestamp_monitor.py capture --namespace robot1 > timestamps.csv
+```
+
+Copy the CSV to the plotting workstation. The callback clock in this case is
+the ROS host's clock, not necessarily the Pi's.
+
+Approximate synchronization and best-effort sensor QoS are provisional defaults;
+measure the streams and override `approx_sync` or `qos` when warranted. Raw
+RGB-D transport can exceed Wi-Fi capacity. Validate each robot independently
+with representative recordings before claiming live mapping feasibility;
+this launch does not establish registration, transport, tracking, loop closure,
+or map accuracy. No robot motion, deployment, or live-service restart is part
+of this setup.
+
 ## Before launching
 
 Start the robot's normal `robot_bringup` first, with the lidar and odometry
@@ -48,7 +237,8 @@ bringup, save maps, or run Nav2. The optional `astro_slam/config/ekf.yaml` is a
 reference only and is not launched by `astro_slam`.
 
 The workstation web console can manage these launches, save an occupancy map,
-and start saved-map Nav2 for wheels-lifted bench testing. See the
+and start saved-map Nav2 for wheels-lifted bench testing. It can stay connected
+to several robots but runs one of these modes at a time across all of them. See the
 [workstation modes workflow](../tools/astro_web/README.md#workstation-mapping-and-navigation)
 for prerequisites, map storage, and safety limitations.
 

@@ -33,6 +33,7 @@ class FramePublisher : public rclcpp::Node {
    public:
     FramePublisher() : Node("odometry_tf_broadcaser") {
         frame_prefix_ = this->declare_parameter<std::string>("frame_prefix", "");
+        this->declare_parameter<bool>("publish_odom_tf", true);
         // Initialize the transform broadcaster
         mTfBroadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
 
@@ -44,6 +45,9 @@ class FramePublisher : public rclcpp::Node {
 
    private:
     void HandleOdometryMsg(const std::shared_ptr<nav_msgs::msg::Odometry> msg) {
+        if (!this->get_parameter("publish_odom_tf").as_bool()) {
+            return;
+        }
         geometry_msgs::msg::TransformStamped t;
 
         // Read message content and assign it to

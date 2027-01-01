@@ -8,6 +8,8 @@ set -euo pipefail
 : "${ENABLE_OAK:?Set ENABLE_OAK}" "${OAK_CAMERA_MODE:?Set OAK_CAMERA_MODE}"
 : "${ENABLE_FOXGLOVE:?Set ENABLE_FOXGLOVE}"
 : "${ENABLE_REALSENSE:?Set ENABLE_REALSENSE}"
+: "${REALSENSE_CAMERA_MODE:?Set REALSENSE_CAMERA_MODE}"
+: "${PUBLISH_ODOM_TF:?Set PUBLISH_ODOM_TF}"
 
 [[ "$ROS_DOMAIN_ID" == 10 ]] || { echo "RAK firmware uses ROS domain 10." >&2; exit 1; }
 [[ "$PI" =~ ^[a-zA-Z0-9._@:-]+$ && "$PI_USER" =~ ^[a-zA-Z0-9._-]*$ &&
@@ -20,7 +22,9 @@ esac
 [[ "$ENABLE_OAK" == true || "$ENABLE_OAK" == false ]] || { echo "ENABLE_OAK must be true or false." >&2; exit 1; }
 [[ "$ENABLE_REALSENSE" == true || "$ENABLE_REALSENSE" == false ]] || { echo "ENABLE_REALSENSE must be true or false." >&2; exit 1; }
 [[ "$ENABLE_FOXGLOVE" == true || "$ENABLE_FOXGLOVE" == false ]] || { echo "ENABLE_FOXGLOVE must be true or false." >&2; exit 1; }
+[[ "$PUBLISH_ODOM_TF" == true || "$PUBLISH_ODOM_TF" == false ]] || { echo "PUBLISH_ODOM_TF must be true or false." >&2; exit 1; }
 [[ "$OAK_CAMERA_MODE" == rgb || "$OAK_CAMERA_MODE" == rgbd ]] || { echo "OAK_CAMERA_MODE must be rgb or rgbd." >&2; exit 1; }
+[[ "$REALSENSE_CAMERA_MODE" == rgb || "$REALSENSE_CAMERA_MODE" == rgbd ]] || { echo "REALSENSE_CAMERA_MODE must be rgb or rgbd." >&2; exit 1; }
 
 build_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 flasher_image="astro-firmware-flasher:$build_id"
@@ -34,5 +38,5 @@ docker tag "$IMAGE" "$release_image"
 docker save "$release_image" "$flasher_image" | gzip | ssh "$target" "bash -o pipefail -c 'gzip -dc | docker load'"
 ssh "$target" "mkdir -p '$REMOTE_DIR' && cat > '$REMOTE_DIR/docker-compose.$build_id.yml'" < docker-compose.yml
 ssh "$target" bash -s -- "$REMOTE_DIR" "$release_image" "$flasher_image" "$build_id" \
-    "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$ROBOT_MODEL" "$MICROROS_UDP_PORT" "$FIRMWARE_DEVICE" "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" "$ENABLE_FOXGLOVE" "$ENABLE_REALSENSE" \
+    "$ROS_DOMAIN_ID" "$RMW_IMPLEMENTATION" "$ROBOT_MODEL" "$MICROROS_UDP_PORT" "$FIRMWARE_DEVICE" "$ENABLE_OAK" "$OAK_CAMERA_MODE" "$ROBOT_NAMESPACE" "$ENABLE_FOXGLOVE" "$ENABLE_REALSENSE" "$REALSENSE_CAMERA_MODE" "$PUBLISH_ODOM_TF" \
     < scripts/flash-on-pi.sh
