@@ -4,6 +4,11 @@ The development host builds and deploys. The Raspberry Pi runs the prebuilt
 ARM64 Docker image. **Do not run `make deploy` on the Pi.** Keep wheels secured
 or lifted because the Dynamixel driver can enable motor torque.
 
+For a first deployment, follow the repository's
+[Getting started guide](../docs/01-getting-started.md) from prerequisites to
+verification. This page provides detailed ROS 2 development and deployment
+references.
+
 ## Workflow
 
 ```mermaid

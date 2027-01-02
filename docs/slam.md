@@ -143,51 +143,44 @@ observations differ from these examples.
 
 ### Inspect D455 timestamps
 
-From the repository root on the workstation, collect 90 seconds of RGB,
-aligned depth, camera info, and odometry timestamps on the Pi and plot them
-locally:
+Run the monitor from the workstation's sourced ROS 2 Jazzy environment. The
+workstation must use the correct `ROS_DOMAIN_ID` and DDS/network configuration
+to discover the robot. Select the robot profile to use its camera topic layout:
 
 ```bash
-python3 tools/ros_timestamp_monitor.py record \
-  --host astro@waffle.local --namespace robot1
+# Waffle: RealSense D455
+python3 tools/ros_timestamp_monitor.py --robot waffle --namespace robot1
+
+# Burger: OAK-D Lite
+python3 tools/ros_timestamp_monitor.py --robot burger --namespace robot_burger_1
 ```
 
-Replace the SSH host and namespace with the robot's actual values. The
-workstation needs Python 3, Matplotlib (`python3-matplotlib`), and working
-non-interactive SSH access. The Pi needs a running `astro-ros-1` Docker
-container with ROS Jazzy and the standard image and odometry message types.
-Use `--container` to select another container, `--duration` to change the
-sample duration, and `--output-dir` to choose where to save the CSV and PNG
-(default: `timestamp_reports/`). The command does not deploy or restart ROS.
+The namespace must match the running robot configuration. Waffle uses
+`<namespace>/camera/camera/...` RealSense topics; Burger uses
+`<namespace>/oak/...` OAK-D topics. Odometry is read from `<namespace>/odom`
+for both. The workstation needs ROS Jazzy message packages and Matplotlib
+(`python3-matplotlib`), but does not need SSH access or a robot-side Docker
+command. The run saves timestamped CSV and PNG files under
+`timestamp_reports/` by default.
 
-Compressed RGB and compressedDepth are monitored by default, matching the
-compressed RTAB-Map mode. Use `--transport raw` for raw image topics. These
-subscriptions can add camera/encoding load; compare under the same RTAB-Map
-conditions. If a stream is absent, the plot marks it and the command exits
-nonzero rather than silently treating the capture as complete.
+Compressed RGB and compressedDepth topics are monitored by default. Use
+`--transport raw` to subscribe to raw image topics, `--duration` to change
+the default 90-second sample, or `--output-dir` to choose where reports are
+saved. If a stream is absent, the plot marks it and the command exits nonzero
+rather than silently treating the capture as complete.
 
-The plot shows robot callback time minus each message's header timestamp; this
-age includes message delivery and callback delays, not just clock error. Red
-crosses mark timestamp steps differing from elapsed reception time by more
-than one second; black triangles mark timestamps that move backward in
-reception order. Queueing, dropped messages, or multiple publishers can affect
-these observations. Inspect the CSV and camera/driver logs before attributing
-a cause. Replot a saved CSV with:
-
-```bash
-python3 tools/ros_timestamp_monitor.py plot path/to/timestamps.csv \
-  --output path/to/new-plot.png
-```
-
-To collect on a ROS host without SSH, source ROS, set its `ROS_DOMAIN_ID`,
-and run:
-
-```bash
-python3 tools/ros_timestamp_monitor.py capture --namespace robot1 > timestamps.csv
-```
-
-Copy the CSV to the plotting workstation. The callback clock in this case is
-the ROS host's clock, not necessarily the Pi's.
+The plot shows workstation callback time minus each message's header timestamp;
+this age includes delivery and callback delays, not just clock error. Increasing
+age can indicate message delays or a difference in the publisher's clock.
+Each stream reports mean (average) age and sample standard deviation in seconds
+in the terminal and on its plot panel. Standard deviation is shown as n/a when
+fewer than two messages arrive.
+Queueing, dropped messages, or multiple publishers can affect observations;
+inspect the CSV and camera/driver logs before attributing a cause.
+The workstation clock should remain synchronized with the robot when
+interpreting message age. The checked Burger camera and odometry nodes reported
+`use_sim_time: False`; verify the active Waffle publishers separately if their
+timestamp age appears unexpected.
 
 Approximate synchronization and best-effort sensor QoS are provisional defaults;
 measure the streams and override `approx_sync` or `qos` when warranted. Raw

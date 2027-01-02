@@ -36,7 +36,9 @@ DepthAI ROS (`ros-jazzy-depthai-ros-v3`) is installed from apt.
 
 ## Building
 
-### Native build (on Pi4 or host)
+### Native build (development host)
+
+Run from the repository root in an environment with ROS 2 Jazzy installed:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -45,13 +47,10 @@ just ros2
 source ros2/install/setup.bash
 ```
 
-### Cross-compile for Pi4 (from x86 host)
-
-```bash
-make -C ros2 deploy PI=<PI_IP> PI_USER=ubuntu ROBOT_MODEL=waffle
-```
-
-See [ros2/deploy/README.md](../ros2/deploy/README.md) for Docker + QEMU setup details.
+The Pi runs the prebuilt ARM64 Docker image; do not build the workspace
+natively on the Pi host. For the first deployment, follow
+[Getting started](01-getting-started.md). For later builds and deployments,
+see the [ROS 2 development guide](../ros2/README.md).
 
 ## Launching
 
@@ -67,6 +66,11 @@ ros2 launch robot_bringup robot_base.launch.py \
 ```
 
 ### Launch arguments
+
+These are defaults for a direct `robot_base.launch.py` launch. The Pi's
+Docker Compose deployment overrides the micro-ROS transport to UDP and
+disables both cameras by default; see the
+[robot bringup guide](../ros2/src/robot_bringup/README.md).
 
 | Argument | Default | Description |
 |----------|---------|-------------|

@@ -8,6 +8,10 @@ robot-specific sensors and drive hardware.
 
 ![Burger and Waffle layouts](images/turtlebot3_burger_waffle_differential_drive.png)
 
+New to Astro? Start with [Getting started](01-getting-started.md) and follow
+its steps in order. It covers the one-time host and Pi setup, firmware, ROS 2
+deployment, and verification.
+
 ## Choose a task
 
 | Task | Guide |

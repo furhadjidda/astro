@@ -41,6 +41,10 @@ appropriate robot, ROS environment, network and permissions.
 
 ## Quick start
 
+These commands clone the repository; they do not complete robot setup. For a
+first deployment, follow [Getting started](docs/01-getting-started.md) from
+the prerequisites through verification.
+
 On the development host:
 
 ```bash
@@ -49,9 +53,8 @@ cd astro
 git submodule update --init --recursive
 ```
 
-Follow [Getting started](docs/01-getting-started.md) for Pi prerequisites,
-model selection, firmware configuration and deployment. The Pi host normally
-runs Ubuntu 22.04; the ROS container runs Ubuntu 24.04 and ROS 2 Jazzy.
+The Pi host normally runs Ubuntu 22.04; the ROS container runs Ubuntu 24.04
+and ROS 2 Jazzy.
 
 ## Pre-commit checks
 

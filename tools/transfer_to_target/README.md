@@ -1,55 +1,26 @@
-# transfer_to_target
+# Legacy source-transfer tools
 
-Tools for transferring files to the Astro robot over SSH/SCP.
+These SCP utilities are retained for reference and are not the supported
+deployment path. They use password authentication and automatically trust
+unknown SSH host keys, so do not use them for a robot deployment.
+
+For new deployments, use the [ROS 2 deployment guide](../../ros2/README.md#deploy-to-the-pi),
+which builds the ARM64 container on the development host and transfers it over
+SSH.
+
+## Files
 
 | File | Description |
-|------|-------------|
-| `transfer_to_target_ui.py` | PyQt5 GUI — browse for a folder, enter the target IP, and transfer with a progress view |
-| `transfer_to_target.py` | Headless CLI version — pass `ip=x.x.x.x` on the command line |
-| `scp_transfer_settings.json` | Auto-saved settings (last IP, last folder, last remote directory) |
+|---|---|
+| `transfer_to_target_ui.py` | PyQt5 interface for selecting and uploading a directory |
+| `transfer_to_target.py` | Legacy command-line uploader for a fixed source set |
+| `scp_transfer_settings.json` | Saved GUI settings |
 
-## Dependencies
-
-```bash
-pip install paramiko scp colorama PyQt5
-```
-
-## GUI (`transfer_to_target_ui.py`)
+The GUI requires `paramiko`, `scp`, and `PyQt5`:
 
 ```bash
-python3 transfer_to_target_ui.py
+python3 -m pip install paramiko scp PyQt5
 ```
 
-1. Enter the target IP address (e.g. `192.168.1.50`).
-2. Click **Select Folder** — choose the local directory to upload.
-3. Optionally click **Select Remote Directory** to change the destination on
-   the robot (default: `/home/astro/ros2_ws`).
-4. Click **Start Transfer**.
-
-Settings are persisted in `scp_transfer_settings.json` and restored on next
-launch.
-
-**Credentials used:** `username=astro`, `password=astro123` (hard-coded).
-Change these in the script if your robot uses different credentials.
-
-## CLI (`transfer_to_target.py`)
-
-```bash
-python3 transfer_to_target.py ip=<robot_ip>
-```
-
-**Example**
-
-```bash
-python3 transfer_to_target.py ip=192.168.1.50
-```
-
-Transfers `../ros2/src` and `../ros2/utils` (relative to the directory the
-script is run from) to `/home/astro/ros2_ws` on the robot.
-
-## Notes
-
-- Both tools connect on port 22 with password authentication and accept unknown
-  host keys automatically (`AutoAddPolicy`). Use on a trusted local network only.
-- The GUI loads its robot image from the repository's `images/` directory,
-  independent of the working directory.
+The command-line uploader expects a `ros2/utils` directory that is not present
+in this repository. Do not use it for new deployments.

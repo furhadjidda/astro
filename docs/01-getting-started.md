@@ -4,7 +4,18 @@ Run commands on the **development host**, from the repository root, unless
 stated otherwise. Secure or lift the robot's wheels before deploying, flashing,
 restarting or testing motion.
 
-## 1. Prepare
+This is the first-time setup path. Complete the host and Pi prerequisites once,
+then repeat only the firmware or deployment steps when you make changes.
+
+```mermaid
+flowchart LR
+    HOST[Prepare host and Pi] --> CHECKOUT[Clone Astro and submodules]
+    CHECKOUT --> FW[Configure and flash firmware]
+    FW --> DEPLOY[Build and deploy ROS 2]
+    DEPLOY --> VERIFY[Verify topics and devices]
+```
+
+## 1. Prepare the host and Pi
 
 1. Prepare a 64-bit Raspberry Pi with Docker, Compose, SSH and device rules:
    [Pi setup](../ros2/docs/PI_SETUP.md). Confirm SSH access from the host.
@@ -24,6 +35,10 @@ restarting or testing motion.
 
 For RViz, rqt and other Jazzy tools on the host, follow the
 [Distrobox GUI setup](../ros2/README.md#run-rviz-and-rqt-in-distrobox).
+
+The ROS 2 Distrobox is optional for building and deploying the robot. The
+Zephyr host environment is needed only for Zephyr firmware builds; its full
+one-time installation is in the [Zephyr guide](zephyr-firmware.md).
 
 ## 2. Configure and flash firmware
 

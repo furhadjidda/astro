@@ -2,12 +2,24 @@
 
 ## udev Rules
 
-udev rules live in `config/udev/` and must be copied to the Pi4:
+Project udev rules live in `config/udev/`. They create device names on the Pi,
+which Docker then exposes to the ROS container. These rules can match
+device-specific serial numbers or change host-wide permissions. Review and
+adjust them for the connected hardware before installing; for the full Pi
+procedure, see [Pi setup](../ros2/docs/PI_SETUP.md#persistent-device-names).
+
+If the repository is available on the Pi, run this from its root on the Pi
+host after reviewing the rules:
 
 ```bash
-sudo cp config/udev/*.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo install -m 0644 config/udev/*.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+sudo udevadm settle
 ```
+
+If the repository is not on the Pi, follow the extraction and installation
+steps in [Pi setup](../ros2/docs/PI_SETUP.md#persistent-device-names).
 
 ### Identifying device serial numbers
 
@@ -28,10 +40,14 @@ After udev rules are installed, devices appear at predictable paths:
 | `/dev/pimoroni_pico_2W` | Pimoroni Pico 2W |
 | `/dev/pimoroni_pico_inventor` | Pimoroni Pico Inventor |
 | `/dev/raspberry_pico` | Standard Raspberry Pi Pico |
+| `/dev/rak_19001_esp32s3` | RAK19001 ESP32-S3 |
+| `/dev/rak_19007_esp32s3` | RAK19007 ESP32-S3 |
 | `/dev/rplidar` | RPLidar A1M8 / C1 |
-| `/dev/dynamixel_u2d2` | U2D2 Dynamixel controller |
-| `/dev/adafruit_esp32s3_zephyr` | Adafruit Feather ESP32-S3 |
-| `/dev/espressif_esp32_s3` | ESP32-S3 DevKitC |
+
+The listed names are created by rules in this repository. A stable Dynamixel
+name must be configured for the connected adapter; see
+[Pi setup](../ros2/docs/PI_SETUP.md#persistent-device-names). Verify the
+actual paths with `ls -l /dev/serial/by-id/` and `ls -l /dev/`.
 
 ## RViz Configurations
 

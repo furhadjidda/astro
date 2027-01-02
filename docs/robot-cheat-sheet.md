@@ -48,38 +48,19 @@ ROBOT_MODEL=waffle
 
 ## 🟦 First clone and local setup
 
-Run on the development host:
+For the complete first-time setup, including Pi prerequisites, firmware
+configuration, deployment and verification, follow
+[Getting started](01-getting-started.md). To clone the source on the
+development host:
 
 ```bash
-git clone git@github.com:furhadjidda/astro.git
+git clone https://github.com/furhadjidda/astro.git
 cd astro
 git submodule update --init --recursive
 ```
 
-Create the private Zephyr configuration:
-
-```bash
-test -e firmware/zephyr/astro_mcu_software/local.conf || \
-  cp firmware/zephyr/astro_mcu_software/local.conf.example \
-     firmware/zephyr/astro_mcu_software/local.conf
-```
-
-Edit `firmware/zephyr/astro_mcu_software/local.conf`:
-
-```ini
-CONFIG_MICROROS_AGENT_IP="<PI_IPV4_REACHABLE_FROM_BOARD>"
-CONFIG_MICROROS_AGENT_PORT="8888"
-CONFIG_MICROROS_WIFI_SSID="<WIFI_SSID>"
-CONFIG_MICROROS_WIFI_PASSWORD="<WIFI_PASSWORD>"
-```
-
-Confirm it is ignored and never commit it:
-
-```bash
-git check-ignore -v firmware/zephyr/astro_mcu_software/local.conf
-```
-
-Before installing udev rules, inspect hardware serial numbers:
+For device setup, inspect hardware serial numbers before installing udev
+rules:
 
 ```bash
 ls -l /dev/serial/by-id/

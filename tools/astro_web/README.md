@@ -4,6 +4,11 @@ Astro Fleet Console is a local operator interface for building, deploying, and
 observing the Astro robot. It is intentionally bound to `127.0.0.1` by the
 default run command because it does not provide user authentication.
 
+The console is optional and does not replace robot setup. For a first
+deployment, complete [Getting started](../../docs/01-getting-started.md) to
+prepare the host and Pi, configure firmware, and verify the robot. Use this
+guide to run the console and operate its features.
+
 ## What it provides
 
 - **Robot tabs**: connect to several robots at once from saved profiles or
