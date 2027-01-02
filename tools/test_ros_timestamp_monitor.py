@@ -1,132 +1,97 @@
-"""Focused tests for the timestamp capture and plot tool."""
+"""Focused tests for the workstation ROS timestamp monitor."""
 
-import csv
-import subprocess
-import sys
+import argparse
+import datetime
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from tools import ros_timestamp_monitor as monitor
 
 
-def write_samples(path, topics):
-    with path.open("w", newline="") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(monitor.CSV_FIELDS)
-        for index, topic in enumerate(topics):
-            writer.writerow((index, topic, "frame", 1_000_000_000, 2_000_000_000, 1))
-
-
 class TimestampMonitorTest(unittest.TestCase):
-    def test_detects_large_jump_and_small_backward_step(self):
-        samples = [
-            monitor.Sample(0.0, 10_000_000_000, 0.1),
-            monitor.Sample(0.1, 10_100_000_000, 0.1),
-            monitor.Sample(0.2, 4_305_200_000_000, -4295.0),
-            monitor.Sample(0.3, 4_305_050_000_000, -4294.7),
-        ]
-        jumps, backwards = monitor.timestamp_events(samples)
-        self.assertEqual(jumps, [samples[2]])
-        self.assertEqual(backwards, [samples[3]])
+    def test_selects_robot_specific_topics_for_compressed_transport(self):
+        waffle = monitor.topic_names("waffle", "robot1", "compressed")
+        burger = monitor.topic_names("burger", "robot_burger_1", "compressed")
 
-    def test_topic_names_and_legacy_compressed_csv(self):
-        compressed = monitor.topic_names("robot2", "compressed")
-        raw = monitor.topic_names("robot2", "raw")
         self.assertEqual(
-            compressed["depth"],
-            "/robot2/camera/camera/aligned_depth_to_color/image_raw/compressedDepth",
+            waffle,
+            {
+                "rgb": "/robot1/camera/camera/color/image_raw/compressed",
+                "depth": (
+                    "/robot1/camera/camera/aligned_depth_to_color/image_raw/"
+                    "compressedDepth"
+                ),
+                "camera_info": "/robot1/camera/camera/color/camera_info",
+                "odom": "/robot1/odom",
+            },
         )
-        self.assertEqual(raw["rgb"], "/robot2/camera/camera/color/image_raw")
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "samples.csv"
-            write_samples(path, ("rgb_compressed", "depth_compressed"))
-            samples = monitor.load_samples(path)
-            self.assertEqual(len(samples["rgb"]), 1)
-            self.assertEqual(len(samples["depth"]), 1)
+        self.assertEqual(
+            burger,
+            {
+                "rgb": "/robot_burger_1/oak/rgb/image_raw/compressed",
+                "depth": "/robot_burger_1/oak/stereo/image_raw/compressedDepth",
+                "camera_info": "/robot_burger_1/oak/rgb/camera_info",
+                "odom": "/robot_burger_1/odom",
+            },
+        )
 
-    def test_partial_capture_is_plotted_and_reported(self):
+    def test_selects_raw_image_topics(self):
+        self.assertEqual(
+            monitor.topic_names("burger", "robot1", "raw"),
+            {
+                "rgb": "/robot1/oak/rgb/image_raw",
+                "depth": "/robot1/oak/stereo/image_raw",
+                "camera_info": "/robot1/oak/rgb/camera_info",
+                "odom": "/robot1/odom",
+            },
+        )
+
+    def test_age_statistics_reports_mean_and_sample_standard_deviation(self):
+        samples = [monitor.Sample(0.0, 0.1), monitor.Sample(0.1, 0.3)]
+        mean_age, stddev = monitor.age_statistics(samples)
+        self.assertAlmostEqual(mean_age, 0.2)
+        self.assertAlmostEqual(stddev, 0.141421356)
+
+    def test_age_statistics_handles_one_or_zero_samples(self):
+        self.assertEqual(monitor.age_statistics([]), (None, None))
+        mean_age, stddev = monitor.age_statistics([monitor.Sample(0.0, 0.1)])
+        self.assertEqual(mean_age, 0.1)
+        self.assertIsNone(stddev)
+
+    def test_parser_requires_robot_and_namespace(self):
+        args = monitor.build_parser().parse_args(
+            ["--robot", "waffle", "--namespace", "/robot1/"]
+        )
+        self.assertEqual(args.robot, "waffle")
+        self.assertEqual(args.namespace, "robot1")
+        self.assertEqual(args.duration, 90.0)
+        self.assertEqual(args.transport, "compressed")
+
+    def test_namespace_rejects_invalid_ros_names(self):
+        with self.assertRaises(argparse.ArgumentTypeError):
+            monitor.namespace_value("bad namespace")
+
+    def test_plot_marks_all_streams_when_no_topics_are_received(self):
+        samples = {name: [] for name, _, _ in monitor.STREAMS}
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "samples.csv"
-            output = Path(directory) / "plot.png"
-            write_samples(path, ("rgb", "camera_info"))
-            self.assertEqual(monitor.plot_csv(path, output), ["depth", "odom"])
+            output = Path(directory) / "empty-capture.png"
+            missing = monitor.create_plot(
+                samples, output, datetime.datetime.now(datetime.timezone.utc)
+            )
+            self.assertEqual(missing, list(samples))
             self.assertTrue(output.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
-            with self.assertRaises(FileExistsError):
-                monitor.plot_csv(path, output)
 
-    def test_remote_capture_uses_configured_arguments_and_preserves_csv(self):
+    def test_plot_renders_received_message_age(self):
+        samples = {name: [] for name, _, _ in monitor.STREAMS}
+        samples["rgb"].append(monitor.Sample(0.25, 0.08))
         with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory)
-
-            def fake_run(command, **kwargs):
-                self.assertEqual(
-                    command[:5],
-                    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"],
-                )
-                self.assertEqual(command[5], "astro@robot")
-                self.assertIn("robot2", command[6])
-                self.assertIn("custom-container", command[6])
-                self.assertIn("--transport raw", command[6])
-                self.assertIn(b"def capture(", kwargs["input"])
-                self.assertEqual(kwargs["timeout"], 65.0)
-                kwargs["stdout"].write(b"recorded data\n")
-                return subprocess.CompletedProcess(command, 0)
-
-            with patch.object(
-                monitor.subprocess, "run", side_effect=fake_run
-            ), patch.object(monitor, "plot_csv", return_value=[]) as plot:
-                self.assertEqual(
-                    monitor.record(
-                        "astro@robot", "custom-container", "robot2", 5.0, "raw", output
-                    ),
-                    [],
-                )
-            csv_path, png_path = plot.call_args.args
-            self.assertEqual(csv_path.read_bytes(), b"recorded data\n")
-            self.assertEqual(png_path, csv_path.with_suffix(".png"))
-
-    def test_capture_failure_reports_retained_partial_csv(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(
-            monitor.subprocess,
-            "run",
-            return_value=subprocess.CompletedProcess("ssh", 1),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "incomplete CSV retained"):
-                monitor.record(
-                    "astro@robot",
-                    "astro-ros-1",
-                    "robot2",
-                    1.0,
-                    "compressed",
-                    Path(directory),
-                )
-            self.assertEqual(len(list(Path(directory).glob("*.csv"))), 1)
-
-    def test_partial_remote_capture_is_plotted(self):
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory)
-
-            def fake_run(command, **kwargs):
-                kwargs["stdout"].write(b"partial data\n")
-                return subprocess.CompletedProcess(
-                    command, monitor.MISSING_STREAMS_EXIT
-                )
-
-            with patch.object(
-                monitor.subprocess, "run", side_effect=fake_run
-            ), patch.object(monitor, "plot_csv", return_value=["depth"]):
-                missing = monitor.record(
-                    "astro@robot", "astro-ros-1", "robot2", 1.0, "compressed", output
-                )
-            self.assertEqual(missing, ["depth"])
-
-    def test_direct_capture_fails_when_a_stream_is_missing(self):
-        with patch.object(
-            sys, "argv", ["monitor", "capture", "--namespace", "robot2"]
-        ), patch.object(monitor, "capture", return_value=["depth"]):
-            self.assertEqual(monitor.main(), monitor.MISSING_STREAMS_EXIT)
+            output = Path(directory) / "capture.png"
+            missing = monitor.create_plot(
+                samples, output, datetime.datetime.now(datetime.timezone.utc)
+            )
+            self.assertEqual(missing, ["depth", "camera_info", "odom"])
+            self.assertTrue(output.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
 
 
 if __name__ == "__main__":
